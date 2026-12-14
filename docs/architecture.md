@@ -60,7 +60,8 @@ Modules expose **factory functions** (`createAuthRouter({ authService })`) inste
 | 401 | Missing/invalid/expired Telegram authentication |
 | 403 | Authenticated but not allowed (e.g. blocked user, not the store owner) |
 | 404 | Missing resource or route |
-| 409 | Conflicts (duplicate slug, store limit, image limit; later: cart store conflict, stock) |
+| 409 | Conflicts (duplicate slug, store/image limits, cart store conflict, insufficient stock, invalid status transition) |
+| 503 | Ordering without a replica set (`TRANSACTIONS_UNAVAILABLE`) |
 | 415 | Upload with a non-image `Content-Type` |
 | 429 | Rate limit exceeded |
 | 413 | Body too large |
@@ -121,19 +122,48 @@ Responses carry `RateLimit-*` headers, and over-limit requests get 429 `RATE_LIM
 
 Public product listings only include active products of active stores. The current implementation resolves active store ids first (`distinct`) and filters with `$in`, which is simple and always consistent. If the number of active stores grows into the tens of thousands, denormalise a `storeActive` flag onto products, updated when a store's status changes. Category filters include the category's active subcategories. Text search uses MongoDB text indexes with language `none`, which match whole words, not prefixes.
 
-## Order integrity (design for Phase 3)
+## Cart
 
-Order creation will run in a MongoDB transaction:
+- **One cart per user**, holding products of **one store**. Adding a product from another store returns **409 `CART_STORE_CONFLICT`** with both store ids. The client must resend with `replaceCart: true` to empty the cart and switch stores.
+- **No prices in the cart.** `GET /cart` reads current prices, stock and statuses. Items that became unavailable stay visible but are flagged (`available: false`, `unavailableReason`), and `isCheckoutReady` is false.
+- **Quantities** are capped at current stock when adding or changing them. This is a convenience check; the authoritative check happens at checkout.
+- **Concurrency:** carts use Mongoose optimistic concurrency (`__v`). A concurrent read-modify-write fails with a version error and is retried, so simultaneous edits are not lost.
 
-1. Read cart from DB.
-2. Fetch current products.
-3. Verify store and availability.
-4. Compute totals server-side.
-5. Decrement stock with a conditional update (`{ _id, stock: { $gte: qty } }`), so it can never go negative.
-6. Insert the order with snapshots.
-7. Clear the cart.
+## Order integrity (implemented)
 
-Duplicate submissions are prevented with an `Idempotency-Key` header stored with a unique index (the header is already allowed by CORS). Cancellation restores stock in the same kind of transaction and is only allowed from defined statuses.
+`POST /orders` runs entirely inside **one MongoDB transaction** (`mongoose.connection.transaction`, which retries transient errors):
+
+1. Re-check the idempotency key, then read the cart.
+2. Read the store (must be `active`, and the delivery method must be enabled) and the current products (must exist, be `active` and belong to the cart's store).
+3. For every item, decrement stock with a **conditional update**: `updateOne({ _id, status: 'active', stock: { $gte: qty } }, { $inc: { stock: -qty } })`. If it matches nothing, the order fails with 409 `INSUFFICIENT_STOCK`, and everything already done in the transaction is rolled back.
+4. Compute `subtotal`, `deliveryFee` (store fee unless `subtotal ≥ freeFrom`) and `total` on the server from database prices. The checkout body contains no items, prices or totals.
+5. Insert the order with immutable product and store snapshots.
+6. Clear the cart, inside the same transaction.
+
+**Concurrency.** Competing checkouts for the same product cause write conflicts, and the driver retries the losing transaction. On retry, the conditional decrement sees the new stock and fails cleanly, so stock never goes negative. A test places 10 concurrent orders for 5 units: exactly 5 orders are created and stock ends at 0.
+
+**Idempotency.**
+- Clients send an `Idempotency-Key` header (8–100 characters, e.g. a UUID per checkout attempt). The key is unique per customer through a unique index.
+- Repeating a request with the same key returns the original order with **200** and the `Idempotent-Replayed: true` header.
+- Concurrent duplicates also resolve to the single order, whether they are rejected by the unique index or fail on the already-cleared cart.
+
+**Replica set required.** Without transaction support, checkout and cancellation return **503 `TRANSACTIONS_UNAVAILABLE`** rather than running without rollback guarantees. Atlas and the bundled docker-compose MongoDB are replica sets.
+
+### Order status machine
+
+```
+pending ──► confirmed ──► preparing ──► delivering ─────────► completed
+   │            │             │     └─► ready_for_pickup ───► completed
+   └────────────┴─────────────┴──► cancelled
+```
+
+- `delivering` applies only to `seller_delivery` orders, and `ready_for_pickup` only to `pickup` orders.
+- **Sellers** may cancel up to `preparing`, and must give a reason.
+- **Customers** may cancel only `pending` orders. After that they contact the store.
+- `completed` sets `paymentStatus: paid`, because cash is collected on hand-over.
+- **No lost or double updates:** every transition is a conditional update on the current status. Two concurrent updates cannot both apply; the loser gets 409 `ORDER_STATUS_CHANGED`.
+- **Stock is restored exactly once:** cancellation changes the status and restores stock in one transaction, so concurrent cancel requests cannot restore stock twice.
+- **Known limitation:** sellers set `stock` as an absolute value through `PATCH /seller/products/:id`. If a seller edits stock at the same moment a checkout reserves it, the seller's value wins. This is acceptable for the MVP; relative adjustments can be added later.
 
 ## Operational notes
 

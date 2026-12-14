@@ -2,11 +2,15 @@
 
 Telegram-based multi-vendor commerce platform: stores run digital storefronts, customers browse, order (cash, seller delivery) and track orders through a Telegram Bot and Mini App.
 
-> **Status: Phase 2 — catalog.** Implemented:
+> **Status: Phase 3 — cart and orders.** Implemented:
 > - **Phase 1 foundation:** Express 5 API, configuration, MongoDB, error handling, validation, health check, secure Telegram Mini App authentication, users.
-> - **Phase 2 catalog:** categories, stores (seller onboarding, admin approval), products (seller CRUD, public browse/search/filter), image uploads (local or Cloudinary), the admin module, and rate limiting.
+> - **Phase 2 catalog:** categories, stores, products, image uploads (local or Cloudinary), the admin module, rate limiting.
+> - **Phase 3 cart and orders:**
+>   - single-store cart enforced on the server;
+>   - transactional checkout: server-side prices, atomic stock reservation, product snapshots, `Idempotency-Key` protection;
+>   - order status flow for sellers, customer and seller cancellation with stock restoration.
 >
-> Cart, orders, the bot and the frontend are **not** built yet. See [docs/roadmap.md](docs/roadmap.md).
+> The bot, notifications and the Mini App frontend are **not** built yet. See [docs/roadmap.md](docs/roadmap.md).
 
 ## Repository layout
 
@@ -17,7 +21,7 @@ Telegram-based multi-vendor commerce platform: stores run digital storefronts, c
 │       ├── src/
 │       │   ├── config/      # env validation, MongoDB connection
 │       │   ├── middlewares/ # validation, 404, central error handler
-│       │   ├── modules/     # auth, users, health, categories, stores, products, media, admin
+│       │   ├── modules/     # auth, users, health, categories, stores, products, media, admin, cart, orders
 │       │   ├── utils/       # AppError, response envelopes, logger
 │       │   ├── app.js       # Express app factory (no side effects)
 │       │   └── server.js    # process entry point: config, DB, listen, shutdown
@@ -30,7 +34,7 @@ Telegram-based multi-vendor commerce platform: stores run digital storefronts, c
 ## Requirements
 
 - Node.js **22.9+** (uses built-in `--env-file-if-exists`, `node --test`, `node --watch`; no dotenv/nodemon/jest)
-- MongoDB **7+**, run as a **replica set** (single node is fine). Phase 1 works on a standalone server, but order creation (Phase 3) needs transactions; the API logs a warning at startup if they are unavailable.
+- MongoDB **7+**, run as a **replica set** (single node is fine). Checkout and cancellation run in transactions: on a standalone server they return 503 `TRANSACTIONS_UNAVAILABLE`, and the API logs a warning at startup.
 - A Telegram bot token from [@BotFather](https://t.me/BotFather)
 
 ## Setup
@@ -120,7 +124,7 @@ INIT_DATA=$(npm run -s initdata --workspace=@savdox/api)
 curl -H "Authorization: tma $INIT_DATA" http://localhost:4000/api/v1/users/me
 ```
 
-A Postman collection is in [`docs/postman/SAVDOX-API.postman_collection.json`](docs/postman/SAVDOX-API.postman_collection.json). Set its `initData` variable (regular user) and `adminInitData` variable (a user listed in `ADMIN_TELEGRAM_IDS`) to generator output, then run the folders in order. The requests save the created ids automatically. With newman, pass these as environment variables (`--env-var initData=…`), because collection variables take precedence over `--global-var`.
+A Postman collection is in [`docs/postman/SAVDOX-API.postman_collection.json`](docs/postman/SAVDOX-API.postman_collection.json). Set its `initData` (seller), `adminInitData` (a user listed in `ADMIN_TELEGRAM_IDS`) and `customerInitData` (a different user who places orders) variables to generator output, each with a different `--id`, then run the folders in order. The requests save the created ids automatically. With newman, pass these as environment variables (`--env-var initData=…`), because collection variables take precedence over `--global-var`.
 
 ## Documentation
 

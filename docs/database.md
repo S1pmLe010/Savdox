@@ -1,6 +1,6 @@
 # Database design
 
-MongoDB via Mongoose. **Implemented:** `users` (Phase 1), `categories`, `stores`, `products` (Phase 2). The remaining collections are designed here and will be implemented in their phases.
+MongoDB via Mongoose. **Implemented:** `users` (Phase 1), `categories`, `stores`, `products` (Phase 2), `carts`, `orders` (Phase 3). The remaining collections are designed here and will be implemented in their phases.
 
 ## Replica set requirement
 
@@ -89,13 +89,43 @@ Public visibility = `status: active` **and** the store is `active`. Money is sto
 
 ## Planned collections
 
-### carts
-`userId` (**unique**, one cart per user), `storeId`, `items[]` ({ productId, quantity ≥ 1 }), `updatedAt`.
-The single-store rule is enforced in the cart service: adding a product whose `storeId` differs from `cart.storeId` returns **409 `CART_STORE_CONFLICT`** unless the client explicitly asks to replace the cart. Prices are never stored in the cart; they are read from products at checkout.
+## carts (implemented)
 
-### orders
-`orderNumber` (unique, human-friendly), `customerId`, `storeId`, `items[]` ({ productId, name, image, unitPrice, quantity, lineTotal } as **snapshots**), `deliveryAddress`, `deliveryMethod`: `seller_delivery | pickup`, `deliveryFee`, `subtotal`, `total`, `paymentMethod`: `cash`, `paymentStatus`: `unpaid | paid`, `status` (`pending → confirmed → preparing → delivering/ready_for_pickup → completed`, or `cancelled`), `statusHistory[]`, `customerNote`, `idempotencyKey`, timestamps.
-Indexes: `{ orderNumber: 1 }` unique, `{ customerId: 1, createdAt: -1 }`, `{ storeId: 1, status: 1, createdAt: -1 }`, `{ customerId: 1, idempotencyKey: 1 }` unique (partial, when key present).
+| Field | Type | Notes |
+|---|---|---|
+| `userId` | ObjectId → users | **unique** (one cart per user), immutable |
+| `storeId` | ObjectId → stores \| null | the single store of all items; `null` when empty |
+| `items` | `[{ productId, quantity }]` | ≤50 products, quantity 1–999 |
+| `__v` | Number | version for optimistic concurrency (concurrent edits retry instead of overwriting) |
+| timestamps | | |
+
+Prices are **never** stored in the cart. They are read from products when the cart is shown and again at checkout.
+
+## orders (implemented)
+
+| Field | Type | Notes |
+|---|---|---|
+| `orderNumber` | String | **unique**, e.g. `SVD-261214-7KQ2MX` |
+| `customerId` | ObjectId → users | immutable |
+| `storeId` + `store` | ObjectId + `{ name, slug, phone }` snapshot | |
+| `items` | `[{ productId, name, imageUrl, unitPrice, quantity, lineTotal }]` | **immutable snapshots** taken at checkout |
+| `contact` | `{ name, phone }` | from the user profile / checkout body |
+| `deliveryMethod` | `seller_delivery \| pickup` | must be enabled by the store |
+| `deliveryAddress` | `{ city, district?, street, landmark?, location? }` \| null | required for seller delivery |
+| `subtotal`, `deliveryFee`, `total` | Integer (UZS) | computed on the server, immutable |
+| `paymentMethod` | `cash` | |
+| `paymentStatus` | `unpaid \| paid` | becomes `paid` when the order is completed |
+| `status` | `pending \| confirmed \| preparing \| delivering \| ready_for_pickup \| completed \| cancelled` | see docs/architecture.md |
+| `statusHistory` | `[{ status, at, by: customer\|seller\|system, note? }]` | audit trail |
+| `customerNote`, `cancelReason` | String | ≤500 |
+| `idempotencyKey` | String | from the `Idempotency-Key` header |
+| timestamps | | |
+
+Indexes:
+- `{ orderNumber: 1 }` unique;
+- `{ customerId: 1, idempotencyKey: 1 }` unique (duplicate-submission protection);
+- `{ customerId: 1, createdAt: -1 }`;
+- `{ storeId: 1, status: 1, createdAt: -1 }`.
 
 ### notifications
 `userId`, `type`, `title`, `message`, `data`, `isRead`, `createdAt`. Index: `{ userId: 1, isRead: 1, createdAt: -1 }`.

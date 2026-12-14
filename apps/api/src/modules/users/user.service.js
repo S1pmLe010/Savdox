@@ -92,3 +92,11 @@ export async function setUserBlocked(userId, isBlocked, { actor, adminTelegramId
   await user.save();
   return { ...toPublicUser(user), isBlocked: user.isBlocked };
 }
+
+/** Updates the caller's own editable profile fields (currently only phone; null clears it). */
+export async function updateMyProfile(user, { phone }) {
+  if (phone === null) user.set('phone', undefined);
+  else if (phone !== undefined) user.phone = phone;
+  await user.save();
+  return toPublicUser(user);
+}

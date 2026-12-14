@@ -13,6 +13,8 @@ import { createStoreRouter, createSellerStoreRouter } from './modules/stores/sto
 import { createProductService } from './modules/products/product.service.js';
 import { createProductRouter, createSellerProductRouter } from './modules/products/product.routes.js';
 import { createAdminRouter } from './modules/admin/admin.routes.js';
+import { createCartRouter } from './modules/cart/cart.routes.js';
+import { createOrderRouter, createSellerOrderRouter } from './modules/orders/order.routes.js';
 import { createStorage } from './modules/media/storage/index.js';
 import { createImageUpload } from './modules/media/image.js';
 import { createRequireAdmin } from './middlewares/require-admin.js';
@@ -47,6 +49,7 @@ export function createApp(config, { storage = createStorage(config) } = {}) {
     cors({
       origin: config.CORS_ORIGINS.length > 0 ? config.CORS_ORIGINS : false,
       allowedHeaders: ['Authorization', 'Content-Type', 'Idempotency-Key'],
+      exposedHeaders: ['Idempotent-Replayed', 'Retry-After', 'RateLimit-Limit', 'RateLimit-Remaining'],
     }),
   );
   app.use(express.json({ limit: config.JSON_BODY_LIMIT }));
@@ -79,7 +82,7 @@ export function createApp(config, { storage = createStorage(config) } = {}) {
   const api = express.Router();
   api.use('/health', createHealthRouter());
   api.use('/auth', authLimiter, createAuthRouter({ authService }));
-  api.use('/users', createUserRouter({ authenticate, adminTelegramIds }));
+  api.use('/users', createUserRouter({ authenticate, adminTelegramIds, writeLimiter }));
 
   api.use('/categories', createCategoryRouter());
   api.use('/stores', createStoreRouter({ storeService }));
@@ -97,6 +100,10 @@ export function createApp(config, { storage = createStorage(config) } = {}) {
     writeLimiter,
     createSellerProductRouter({ productService, imageUpload, uploadLimiter }),
   );
+
+  api.use('/cart', authenticate, writeLimiter, createCartRouter());
+  api.use('/orders', authenticate, writeLimiter, createOrderRouter());
+  api.use('/seller/orders', authenticate, writeLimiter, createSellerOrderRouter());
 
   api.use('/admin', createAdminRouter({ authenticate, requireAdmin, storeService, adminTelegramIds, writeLimiter }));
 

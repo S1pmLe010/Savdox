@@ -1,14 +1,25 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { validate } from '../../middlewares/validate.js';
-import { objectIdSchema } from '../../utils/schemas.js';
+import { objectIdSchema, phoneSchema } from '../../utils/schemas.js';
 import { createUserController } from './user.controller.js';
 
-/** @param {{ authenticate: import('express').RequestHandler, adminTelegramIds: number[] }} deps */
-export function createUserRouter({ authenticate, adminTelegramIds }) {
+/** @param {{ authenticate: import('express').RequestHandler, adminTelegramIds: number[], writeLimiter: import('express').RequestHandler }} deps */
+export function createUserRouter({ authenticate, adminTelegramIds, writeLimiter }) {
   const router = Router();
   const controller = createUserController({ adminTelegramIds });
   router.get('/me', authenticate, controller.getMe);
+  router.patch(
+    '/me',
+    authenticate,
+    writeLimiter,
+    validate({
+      body: z
+        .object({ phone: phoneSchema.nullable().optional() })
+        .refine((body) => Object.keys(body).length > 0, 'At least one field must be provided'),
+    }),
+    controller.updateMe,
+  );
   return router;
 }
 

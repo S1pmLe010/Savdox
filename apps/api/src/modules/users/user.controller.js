@@ -1,5 +1,5 @@
 import { sendSuccess } from '../../utils/api-response.js';
-import { setUserBlocked, toPublicUser } from './user.service.js';
+import { setUserBlocked, toPublicUser, updateMyProfile } from './user.service.js';
 import { isAdminTelegramId } from '../../middlewares/require-admin.js';
 
 /** @param {{ adminTelegramIds: number[] }} deps */
@@ -11,6 +11,9 @@ export function createUserController({ adminTelegramIds }) {
         user: toPublicUser(req.user),
         permissions: { isAdmin: isAdminTelegramId(adminTelegramIds, req.user.telegramId) },
       });
+    },
+    async updateMe(req, res) {
+      return sendSuccess(res, { user: await updateMyProfile(req.user, req.body) });
     },
     async adminSetBlocked(req, res) {
       const user = await setUserBlocked(req.validated.params.userId, req.body.isBlocked, {
