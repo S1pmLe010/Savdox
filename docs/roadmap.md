@@ -15,7 +15,7 @@ Express 5 + ESM skeleton, Zod env config, MongoDB connection with replica-set de
 
 Deferred from Phase 2 (small follow-ups): Telegram notification to the owner when a store is approved/suspended (needs the bot, Phase 5); a Redis-backed rate limiter if the API runs on several instances; denormalised store status on products if the number of active stores grows large (see docs/architecture.md).
 
-## Phase 3 — Cart and orders ✅ (this phase)
+## Phase 3 — Cart and orders ✅
 - `cart`: one cart per user, server-enforced single-store rule (409 `CART_STORE_CONFLICT`, explicit `replaceCart`), quantities capped at stock, live prices and availability flags, optimistic concurrency.
 - `orders`:
   - checkout in one MongoDB transaction: cart → current products and store → validation → server-side totals and delivery fee → conditional stock decrement → order with snapshots → cart cleared;
@@ -29,8 +29,16 @@ Deferred from Phase 2 (small follow-ups): Telegram notification to the owner whe
 
 Deferred from Phase 3: admin order overview (`/admin/orders`); order event notifications to the seller and customer (Phase 5); an automatic expiry of long-pending orders (needs a scheduler).
 
-## Phase 4 — Telegram Mini App (React + Vite)
-Customer flows (stores, products, search, cart, checkout, order tracking) and seller flows (store setup, products, orders) using `Telegram.WebApp.initData` for auth; Uzbek/Russian localisation.
+## Phase 4 — Telegram Mini App (React + Vite) ✅ (this phase)
+- `apps/web`: React 19, React Router (hash routing, works inside Telegram), TanStack Query, plain CSS on Telegram theme variables.
+- Auth: `Telegram.WebApp.initData` sent as `Authorization: tma …` on every request; the server verifies it. Dev-only `VITE_DEV_INIT_DATA` fallback, never in production builds.
+- Customer: home (categories, stores, new products), search with filters and sorting, store page, product page with gallery, single-store cart (with replace-cart confirmation), checkout (delivery or pickup, server-calculated totals, `Idempotency-Key` per attempt), order list, order tracking with progress and history, cancellation while pending, profile (phone, language).
+- Seller: my stores, create/edit store (categories, address, delivery settings), logo upload, product create/edit (price, old price, stock, status, attributes, up to 8 images), order list by status, order processing with valid next actions only, cancellation with reason.
+- Admin: store moderation (approve, suspend with reason, reactivate).
+- Uzbek and Russian UI (auto-detected from Telegram, switchable in profile).
+- Tests: Vitest (formatting, API client, i18n parity, order helpers, form payloads, auth gate, seller order actions) and a Playwright E2E against the real API.
+
+Not in this phase: Telegram bot, notifications, deployment.
 
 ## Phase 5 — Bot and notifications
 Telegraf bot (`/start`, Mini App launch button, deep links via `start_param`); `notifications` module storing in-app notifications and sending Telegram messages on order events (new order → seller, status change → customer), with retry-safe delivery.

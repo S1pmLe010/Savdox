@@ -12,6 +12,8 @@
   "scripts": {
     "dev:api": "npm run dev --workspace=@savdox/api",
     "start:api": "npm run start --workspace=@savdox/api",
+    "dev:web": "npm run dev --workspace=@savdox/web",
+    "build:web": "npm run build --workspace=@savdox/web",
     "test": "npm test --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present"
   }

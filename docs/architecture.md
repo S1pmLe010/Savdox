@@ -5,7 +5,7 @@
 SAVDOX is a **modular monolith**: one deployable Node.js API process, internally split into feature modules with clear boundaries. This keeps operations simple for the MVP. Well-separated modules can later be extracted into services if ever needed.
 
 ```
-Telegram client ──► Mini App (React + Vite, Phase 4) ──HTTPS──► API (Express 5) ──► MongoDB (replica set)
+Telegram client ──► Mini App (React + Vite)          ──HTTPS──► API (Express 5) ──► MongoDB (replica set)
        │                                                          ▲
        └──────────────► Bot (Telegraf, Phase 5) ──────────────────┘  (shared services / notifications)
 ```
@@ -164,6 +164,18 @@ pending ──► confirmed ──► preparing ──► delivering ───�
 - **No lost or double updates:** every transition is a conditional update on the current status. Two concurrent updates cannot both apply; the loser gets 409 `ORDER_STATUS_CHANGED`.
 - **Stock is restored exactly once:** cancellation changes the status and restores stock in one transaction, so concurrent cancel requests cannot restore stock twice.
 - **Known limitation:** sellers set `stock` as an absolute value through `PATCH /seller/products/:id`. If a seller edits stock at the same moment a checkout reserves it, the seller's value wins. This is acceptable for the MVP; relative adjustments can be added later.
+
+## Mini App (frontend)
+
+`apps/web` is a static single-page app (React + Vite) opened by Telegram as a Mini App.
+
+- **Auth:** no login form and no tokens stored in the browser. On start it posts `Telegram.WebApp.initData` to `/auth/telegram`, then sends `Authorization: tma <initData>` on every request. The API re-verifies the signature each time, so the frontend never asserts its own identity.
+- **Data:** TanStack Query hooks in `src/hooks/queries.js` own all server state; mutations update or invalidate the affected queries. The cart is read from the server after every change, and prices are never stored on the client.
+- **Checkout:** the screen shows an *estimate*; the server recalculates every amount. One `Idempotency-Key` per checkout attempt is reused on retries (so a double tap or a lost response cannot create two orders) and regenerated after a 4xx error.
+- **Authorization in the UI is cosmetic:** seller buttons follow `sellerNextStatuses()` and the admin screen checks `permissions.isAdmin`, but the API enforces every rule; hidden buttons are not a security measure.
+- **Routing:** `HashRouter`, so deep links work from any static host without server rewrites. Telegram's native Back button is wired to router history.
+- **i18n:** flat `uz` / `ru` dictionaries with identical keys (enforced by a test); API error codes map to `error.<CODE>` messages.
+- **Theme:** CSS custom properties from Telegram (`--tg-theme-*`) with light fallbacks, so light and dark Telegram themes both work.
 
 ## Operational notes
 

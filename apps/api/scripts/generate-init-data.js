@@ -6,7 +6,7 @@
  * accepted by a server configured with the same token. Never run this against
  * a production token you share with others.
  *
- * Usage: npm run initdata -- [--id 123456] [--first-name Ali] [--username ali]
+ * Usage: npm run initdata -- [--id 123456] [--first-name Ali] [--username ali] [--language-code ru]
  */
 import { parseArgs } from 'node:util';
 import { computeInitDataHash } from '../src/modules/auth/telegram-init-data.js';
@@ -28,6 +28,7 @@ const { values } = parseArgs({
     'first-name': { type: 'string', default: 'Dev' },
     'last-name': { type: 'string' },
     username: { type: 'string', default: 'savdox_dev' },
+    'language-code': { type: 'string', default: 'uz' },
   },
 });
 
@@ -36,7 +37,7 @@ const user = {
   first_name: values['first-name'],
   ...(values['last-name'] && { last_name: values['last-name'] }),
   ...(values.username && { username: values.username }),
-  language_code: 'uz',
+  language_code: values['language-code'],
 };
 if (!Number.isSafeInteger(user.id) || user.id <= 0) {
   console.error('--id must be a positive integer');

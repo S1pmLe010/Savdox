@@ -2,15 +2,16 @@
 
 Telegram-based multi-vendor commerce platform: stores run digital storefronts, customers browse, order (cash, seller delivery) and track orders through a Telegram Bot and Mini App.
 
-> **Status: Phase 3 — cart and orders.** Implemented:
+> **Status: Phase 4 — Telegram Mini App.** Implemented:
 > - **Phase 1 foundation:** Express 5 API, configuration, MongoDB, error handling, validation, health check, secure Telegram Mini App authentication, users.
 > - **Phase 2 catalog:** categories, stores, products, image uploads (local or Cloudinary), the admin module, rate limiting.
 > - **Phase 3 cart and orders:**
 >   - single-store cart enforced on the server;
 >   - transactional checkout: server-side prices, atomic stock reservation, product snapshots, `Idempotency-Key` protection;
 >   - order status flow for sellers, customer and seller cancellation with stock restoration.
+> - **Phase 4 Mini App** (`apps/web`, React + Vite): customer flows (stores, products, search, cart, checkout, order tracking), seller flows (store setup, products and images, order processing), an admin store-moderation screen, and Uzbek/Russian UI.
 >
-> The bot, notifications and the Mini App frontend are **not** built yet. See [docs/roadmap.md](docs/roadmap.md).
+> The bot and notifications are **not** built yet. Nothing is deployed. See [docs/roadmap.md](docs/roadmap.md).
 
 ## Repository layout
 
@@ -27,6 +28,15 @@ Telegram-based multi-vendor commerce platform: stores run digital storefronts, c
 │       │   └── server.js    # process entry point: config, DB, listen, shutdown
 │       ├── scripts/         # dev tools (signed initData generator, category seed)
 │       └── tests/           # node:test unit + integration tests
+│   └── web/                 # Telegram Mini App (React + Vite)
+│       ├── src/
+│       │   ├── lib/         # API client, Telegram WebApp helpers, formatting, order helpers
+│       │   ├── i18n/        # uz / ru dictionaries and provider
+│       │   ├── hooks/       # TanStack Query data hooks, Telegram back button
+│       │   ├── components/  # UI kit, layout, cards, toast, image picker
+│       │   └── pages/       # customer, seller/, admin/ screens
+│       ├── tests/           # Vitest unit + component tests
+│       └── e2e/             # Playwright end-to-end script (real API, simulated Telegram)
 ├── docs/                    # architecture, database, API, roadmap, Postman
 └── docker-compose.yml       # local MongoDB replica set (dev only)
 ```
@@ -99,6 +109,9 @@ Run from the repository root:
 | `npm run lint` | ESLint |
 | `npm run initdata --workspace=@savdox/api -- --id 123 --first-name Ali` | Print signed `initData` for local testing (dev only) |
 | `npm run seed:categories --workspace=@savdox/api` | Create the default category tree (idempotent) |
+| `npm run dev:web` | Start the Mini App dev server on http://localhost:5173 (proxies `/api` and `/uploads` to :4000) |
+| `npm run build:web` | Production build of the Mini App into `apps/web/dist` |
+| `npm run test --workspace=@savdox/web` | Mini App unit and component tests (Vitest) |
 
 ### Running the MongoDB integration tests
 
@@ -126,6 +139,32 @@ curl -H "Authorization: tma $INIT_DATA" http://localhost:4000/api/v1/users/me
 
 A Postman collection is in [`docs/postman/SAVDOX-API.postman_collection.json`](docs/postman/SAVDOX-API.postman_collection.json). Set its `initData` (seller), `adminInitData` (a user listed in `ADMIN_TELEGRAM_IDS`) and `customerInitData` (a different user who places orders) variables to generator output, each with a different `--id`, then run the folders in order. The requests save the created ids automatically. With newman, pass these as environment variables (`--env-var initData=…`), because collection variables take precedence over `--global-var`.
 
+## Running the Mini App
+
+The Mini App authenticates **only** with Telegram-signed `initData` (`Authorization: tma <initData>` on every request); the API verifies it. Opened outside Telegram, it shows an "open in Telegram" screen.
+
+For local development in a normal browser, put generator output into `apps/web/.env.local` (git-ignored). It is used **only** by the Vite dev server (`import.meta.env.DEV`) and is never part of a production build:
+
+```bash
+echo "VITE_DEV_INIT_DATA=$(npm run -s initdata --workspace=@savdox/api -- --id 200000001 --first-name Seller)" > apps/web/.env.local
+```
+
+```bash
+npm run dev:web
+```
+
+`initData` expires after `TELEGRAM_AUTH_MAX_AGE_SECONDS`; regenerate it when the API starts answering 401.
+
+Inside Telegram: build the app (`npm run build:web`), serve `apps/web/dist` over **HTTPS** and set that URL as the bot's Mini App / menu button URL in @BotFather. If the app and API are on different origins, set `VITE_API_BASE_URL` at build time and add the app's origin to the API's `CORS_ORIGINS`.
+
+End-to-end test (needs the API on :4000 with a replica-set MongoDB, seeded categories and `RATE_LIMIT_ENABLED=false`, plus `npm run build && npm run preview` in `apps/web`):
+
+```bash
+node apps/web/e2e/mini-app.e2e.mjs /tmp/savdox-e2e-screenshots
+```
+
+It drives a seller, an admin and a customer through the full flow (store → approval → product with image → cart → checkout → order processing → completion) with real signed `initData`, and fails on any browser error.
+
 ## Documentation
 
 - [Architecture](docs/architecture.md)
@@ -136,4 +175,5 @@ A Postman collection is in [`docs/postman/SAVDOX-API.postman_collection.json`](d
 ## Security notes
 
 - Never commit `.env` files (they are git-ignored). Only `.env.example` files with empty or local placeholder values are tracked.
+- The Mini App hides seller/admin controls only for convenience; every permission is enforced by the API.
 - The bot token never leaves the server. Clients prove their identity only with Telegram-signed `initData`. Client-supplied user IDs, roles, prices or ownership are never trusted.
