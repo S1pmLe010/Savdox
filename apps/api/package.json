@@ -1,0 +1,32 @@
+{
+  "name": "@savdox/api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SAVDOX REST API (modular monolith)",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=22.9.0"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/server.js",
+    "dev": "node --env-file-if-exists=.env --watch src/server.js",
+    "test": "node --env-file-if-exists=.env.test --test --test-concurrency=1 \"tests/**/*.test.js\"",
+    "test:unit": "node --test \"tests/unit/**/*.test.js\"",
+    "lint": "eslint .",
+    "initdata": "node --env-file-if-exists=.env scripts/generate-init-data.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "helmet": "^9.0.0",
+    "mongoose": "^9.13.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
+    "supertest": "^7.3.2"
+  }
+}

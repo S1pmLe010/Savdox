@@ -1,0 +1,116 @@
+# SAVDOX
+
+Telegram-based multi-vendor commerce platform: stores run digital storefronts, customers browse, order (cash, seller delivery) and track orders through a Telegram Bot and Mini App.
+
+> **Status: Phase 1 — backend foundation.** Implemented: Express 5 API skeleton, configuration, MongoDB connection, error handling, validation, health check, secure Telegram Mini App authentication and the User model. Stores, products, cart, orders and the frontend are **not** built yet. See [docs/roadmap.md](docs/roadmap.md).
+
+## Repository layout
+
+```
+.
+├── apps/
+│   └── api/                 # Node.js + Express 5 REST API (modular monolith)
+│       ├── src/
+│       │   ├── config/      # env validation, MongoDB connection
+│       │   ├── middlewares/ # validation, 404, central error handler
+│       │   ├── modules/     # auth, users, health (more modules per phase)
+│       │   ├── utils/       # AppError, response envelopes, logger
+│       │   ├── app.js       # Express app factory (no side effects)
+│       │   └── server.js    # process entry point: config, DB, listen, shutdown
+│       ├── scripts/         # dev tools (signed initData generator)
+│       └── tests/           # node:test unit + integration tests
+├── docs/                    # architecture, database, API, roadmap, Postman
+└── docker-compose.yml       # local MongoDB replica set (dev only)
+```
+
+## Requirements
+
+- Node.js **22.9+** (uses built-in `--env-file-if-exists`, `node --test`, `node --watch`; no dotenv/nodemon/jest)
+- MongoDB **7+**, run as a **replica set** (single node is fine). Phase 1 works on a standalone server, but order creation (Phase 3) needs transactions; the API logs a warning at startup if they are unavailable.
+- A Telegram bot token from [@BotFather](https://t.me/BotFather)
+
+## Setup
+
+```bash
+npm install
+```
+
+```bash
+docker compose up -d mongo
+```
+
+```bash
+cp apps/api/.env.example apps/api/.env
+```
+
+Then edit `apps/api/.env` and set at least `TELEGRAM_BOT_TOKEN` and `MONGODB_URI`. When connecting from the host to the compose container, use:
+
+```
+MONGODB_URI=mongodb://127.0.0.1:27017/savdox?replicaSet=rs0&directConnection=true
+```
+
+## Environment variables (`apps/api/.env`)
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `NODE_ENV` | no | `development` | `development` \| `test` \| `production` |
+| `PORT` | no | `4000` | HTTP port |
+| `MONGODB_URI` | **yes** | — | `mongodb://` or `mongodb+srv://` connection string |
+| `MONGODB_SERVER_SELECTION_TIMEOUT_MS` | no | `10000` | Fail-fast timeout when MongoDB is unreachable |
+| `TELEGRAM_BOT_TOKEN` | **yes** | — | Bot token; server-side only, used to verify Mini App `initData` |
+| `TELEGRAM_AUTH_MAX_AGE_SECONDS` | no | `86400` | Max age of `initData.auth_date` before it is rejected |
+| `CORS_ORIGINS` | no | *(none)* | Comma-separated origins allowed to call the API (Mini App URL) |
+| `TRUST_PROXY` | no | `false` | Enable only behind a trusted reverse proxy |
+| `JSON_BODY_LIMIT` | no | `100kb` | Max JSON request body size |
+
+Configuration is validated at startup with Zod. Invalid or missing values stop the process with a clear message (secret values are never printed).
+
+## Commands
+
+Run from the repository root:
+
+| Command | What it does |
+|---|---|
+| `npm run dev:api` | Start the API with auto-reload (`node --watch`) |
+| `npm run start:api` | Start the API |
+| `npm test` | Run all tests (MongoDB integration tests run only if `MONGODB_URI_TEST` is set) |
+| `npm run lint` | ESLint |
+| `npm run initdata --workspace=@savdox/api -- --id 123 --first-name Ali` | Print signed `initData` for local testing (dev only) |
+
+### Running the MongoDB integration tests
+
+```bash
+cp apps/api/.env.test.example apps/api/.env.test
+```
+
+Set `MONGODB_URI_TEST` in that file. The database it names is **dropped** by the tests, and the tests refuse to run unless the database name contains `test`.
+
+## Trying the API
+
+```bash
+curl http://localhost:4000/api/v1/health
+```
+
+Telegram authentication requires `initData` signed with your bot token. Inside the Mini App this is `Telegram.WebApp.initData`. For local testing without Telegram:
+
+```bash
+INIT_DATA=$(npm run -s initdata --workspace=@savdox/api)
+```
+
+```bash
+curl -H "Authorization: tma $INIT_DATA" http://localhost:4000/api/v1/users/me
+```
+
+A Postman collection is in [`docs/postman/SAVDOX-API.postman_collection.json`](docs/postman/SAVDOX-API.postman_collection.json). Set its `initData` variable to the output of the generator.
+
+## Documentation
+
+- [Architecture](docs/architecture.md)
+- [Database design](docs/database.md)
+- [API reference](docs/api.md)
+- [Roadmap](docs/roadmap.md)
+
+## Security notes
+
+- Never commit `.env` files (they are git-ignored). Only `.env.example` files with empty or local placeholder values are tracked.
+- The bot token never leaves the server. Clients prove their identity only with Telegram-signed `initData`. Client-supplied user IDs, roles, prices or ownership are never trusted.
