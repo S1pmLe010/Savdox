@@ -1,6 +1,6 @@
 # Database design
 
-MongoDB via Mongoose. **Implemented in Phase 1: `users` only.** The other collections are designed here and will be implemented in their phases.
+MongoDB via Mongoose. **Implemented:** `users` (Phase 1), `categories`, `stores`, `products` (Phase 2). The remaining collections are designed here and will be implemented in their phases.
 
 ## Replica set requirement
 
@@ -32,19 +32,62 @@ Multi-document transactions (needed for order creation and cancellation with sto
 
 There is intentionally no `role` field. Store ownership is derived from `stores.ownerId`; admin rights will be an explicit server-side grant.
 
+## categories (implemented)
+
+| Field | Type | Notes |
+|---|---|---|
+| `name` | String | required, 2–100 |
+| `slug` | String | required, **unique**; derived from the name (Uzbek/Russian transliteration) unless given |
+| `parentId` | ObjectId → categories | `null` for root. **Two levels only** (root → subcategory) |
+| `icon` | String | emoji or URL, optional |
+| `isActive` | Boolean | default `true`. Inactive categories (and children of inactive roots) are hidden publicly and cannot be assigned to new stores/products |
+| `sortOrder` | Number | display order |
+| timestamps | | |
+
+Indexes: `{ slug: 1 }` unique, `{ parentId: 1, isActive: 1, sortOrder: 1 }`. Default tree: `npm run seed:categories`.
+
+## stores (implemented)
+
+| Field | Type | Notes |
+|---|---|---|
+| `ownerId` | ObjectId → users | required, immutable; **always the authenticated user**, never client input |
+| `name` | String | 2–80 |
+| `slug` | String | **unique**, generated from the name at creation (random suffix on collision), stable afterwards |
+| `description` | String | ≤2000 |
+| `logo` | `{ url, publicId }` \| null | set only via the upload endpoint |
+| `phone` | String | `^\+?[0-9]{7,15}$` |
+| `categoryIds` | ObjectId[] → categories | 1–5 active categories |
+| `address` | `{ city, district?, street?, landmark?, location?: { lat, lng } }` | |
+| `delivery` | `{ sellerDelivery: { enabled, fee, freeFrom?, note? }, pickup: { enabled } }` | at least one option enabled; amounts in UZS (integers) |
+| `status` | `pending \| active \| suspended` | new stores are `pending`; only admins change status |
+| `statusReason` | String | required when suspending; cleared on activation |
+| timestamps | | |
+
+Indexes: `{ slug: 1 }` unique, `{ ownerId: 1, createdAt: -1 }`, `{ status: 1, categoryIds: 1, createdAt: -1 }`, text index on `name` (weight 5) and `description` (language `none`, so Uzbek text is not stemmed as English).
+
+Rules: only `active` stores are public. Suspended stores are read-only for their owner. The per-owner limit (`MAX_STORES_PER_OWNER`) is checked before insert. Two simultaneous creations by the same owner could exceed it by one; this is acceptable for the MVP.
+
+## products (implemented)
+
+| Field | Type | Notes |
+|---|---|---|
+| `storeId` | ObjectId → stores | required, immutable |
+| `categoryId` | ObjectId → categories | active category |
+| `name` | String | 2–200 |
+| `description` | String | ≤5000 |
+| `images` | `[{ _id, url, publicId }]` | ≤8; managed only via upload/delete endpoints |
+| `price` | Integer | UZS, ≥0; must be >0 for `active` products |
+| `oldPrice` | Integer \| null | must be greater than `price` (shown as a discount) |
+| `stock` | Integer | ≥0; Phase 3 decrements it atomically inside order transactions |
+| `attributes` | `[{ name, value }]` | ≤30 (size, colour, brand, …) |
+| `status` | `draft \| active \| archived` | default `draft`. There is no hard delete: orders will reference products |
+| timestamps | | |
+
+Indexes: `{ storeId: 1, status: 1, createdAt: -1 }`, `{ status: 1, categoryId: 1, price: 1 }`, `{ status: 1, createdAt: -1 }`, text index on `name` (weight 5) / `description` (language `none`).
+
+Public visibility = `status: active` **and** the store is `active`. Money is stored as integers to avoid floating-point errors.
+
 ## Planned collections
-
-### categories
-`name`, `slug` (unique), `parentId` (→ categories, null for root), `icon`, `isActive`, `sortOrder`. Indexes: `{ slug: 1 }` unique, `{ parentId: 1, isActive: 1 }`.
-
-### stores
-`ownerId` (→ users), `name`, `slug` (unique), `description`, `logo` ({ url, publicId }), `phone`, `categoryIds[]`, `address` ({ city, district, street, landmark, location? }), `delivery` ({ sellerDelivery: { enabled, fee, freeFrom?, areas? }, pickup: { enabled } }), `status`: `pending | active | suspended`, timestamps.
-Indexes: `{ slug: 1 }` unique, `{ ownerId: 1 }`, `{ status: 1, categoryIds: 1 }`, text index on `name`/`description`.
-
-### products
-`storeId`, `categoryId`, `name`, `description`, `images[]` ({ url, publicId }), `price` (integer, smallest currency unit, UZS), `oldPrice`, `stock` (integer ≥ 0), `attributes` (key/value list), `status`: `active | draft | archived`, timestamps.
-Indexes: `{ storeId: 1, status: 1 }`, `{ categoryId: 1, status: 1, price: 1 }`, text index on `name`/`description`.
-Money is stored as integers to avoid floating-point errors.
 
 ### carts
 `userId` (**unique**, one cart per user), `storeId`, `items[]` ({ productId, quantity ≥ 1 }), `updatedAt`.

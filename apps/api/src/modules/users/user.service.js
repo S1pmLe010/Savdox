@@ -76,3 +76,19 @@ export function toPublicUser(user) {
     updatedAt: user.updatedAt,
   };
 }
+
+/**
+ * Admin: block or unblock a user. Admins cannot block themselves or other
+ * admins (admin rights are managed via configuration, not the API).
+ */
+export async function setUserBlocked(userId, isBlocked, { actor, adminTelegramIds }) {
+  const user = await User.findById(userId);
+  if (!user) throw AppError.notFound('User not found', 'USER_NOT_FOUND');
+  if (user._id.equals(actor._id)) throw AppError.forbidden('You cannot block yourself', 'CANNOT_BLOCK_SELF');
+  if (adminTelegramIds.includes(user.telegramId)) {
+    throw AppError.forbidden('Administrators cannot be blocked through the API', 'CANNOT_BLOCK_ADMIN');
+  }
+  user.isBlocked = isBlocked;
+  await user.save();
+  return { ...toPublicUser(user), isBlocked: user.isBlocked };
+}

@@ -2,7 +2,11 @@
 
 Telegram-based multi-vendor commerce platform: stores run digital storefronts, customers browse, order (cash, seller delivery) and track orders through a Telegram Bot and Mini App.
 
-> **Status: Phase 1 — backend foundation.** Implemented: Express 5 API skeleton, configuration, MongoDB connection, error handling, validation, health check, secure Telegram Mini App authentication and the User model. Stores, products, cart, orders and the frontend are **not** built yet. See [docs/roadmap.md](docs/roadmap.md).
+> **Status: Phase 2 — catalog.** Implemented:
+> - **Phase 1 foundation:** Express 5 API, configuration, MongoDB, error handling, validation, health check, secure Telegram Mini App authentication, users.
+> - **Phase 2 catalog:** categories, stores (seller onboarding, admin approval), products (seller CRUD, public browse/search/filter), image uploads (local or Cloudinary), the admin module, and rate limiting.
+>
+> Cart, orders, the bot and the frontend are **not** built yet. See [docs/roadmap.md](docs/roadmap.md).
 
 ## Repository layout
 
@@ -13,11 +17,11 @@ Telegram-based multi-vendor commerce platform: stores run digital storefronts, c
 │       ├── src/
 │       │   ├── config/      # env validation, MongoDB connection
 │       │   ├── middlewares/ # validation, 404, central error handler
-│       │   ├── modules/     # auth, users, health (more modules per phase)
+│       │   ├── modules/     # auth, users, health, categories, stores, products, media, admin
 │       │   ├── utils/       # AppError, response envelopes, logger
 │       │   ├── app.js       # Express app factory (no side effects)
 │       │   └── server.js    # process entry point: config, DB, listen, shutdown
-│       ├── scripts/         # dev tools (signed initData generator)
+│       ├── scripts/         # dev tools (signed initData generator, category seed)
 │       └── tests/           # node:test unit + integration tests
 ├── docs/                    # architecture, database, API, roadmap, Postman
 └── docker-compose.yml       # local MongoDB replica set (dev only)
@@ -43,7 +47,13 @@ docker compose up -d mongo
 cp apps/api/.env.example apps/api/.env
 ```
 
-Then edit `apps/api/.env` and set at least `TELEGRAM_BOT_TOKEN` and `MONGODB_URI`. When connecting from the host to the compose container, use:
+Then edit `apps/api/.env` and set at least `TELEGRAM_BOT_TOKEN` and `MONGODB_URI`, and set your own Telegram id in `ADMIN_TELEGRAM_IDS` to approve stores. Seed the categories once:
+
+```bash
+npm run seed:categories --workspace=@savdox/api
+```
+
+ When connecting from the host to the compose container, use:
 
 ```
 MONGODB_URI=mongodb://127.0.0.1:27017/savdox?replicaSet=rs0&directConnection=true
@@ -62,6 +72,14 @@ MONGODB_URI=mongodb://127.0.0.1:27017/savdox?replicaSet=rs0&directConnection=tru
 | `CORS_ORIGINS` | no | *(none)* | Comma-separated origins allowed to call the API (Mini App URL) |
 | `TRUST_PROXY` | no | `false` | Enable only behind a trusted reverse proxy |
 | `JSON_BODY_LIMIT` | no | `100kb` | Max JSON request body size |
+| `ADMIN_TELEGRAM_IDS` | no | *(none)* | Comma-separated Telegram user ids with admin rights |
+| `MAX_STORES_PER_OWNER` | no | `3` | Stores one user may own |
+| `STORAGE_DRIVER` | no | `local` | `local` (dev) or `cloudinary` |
+| `LOCAL_UPLOAD_DIR` | no | `uploads` | Upload directory for the local driver (served at `/uploads`) |
+| `PUBLIC_BASE_URL` | no | `http://localhost:4000` | Public URL used to build local image URLs |
+| `CLOUDINARY_CLOUD_NAME` / `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` | when `cloudinary` | — | Cloudinary credentials (server-side only) |
+| `UPLOAD_MAX_BYTES` | no | `5242880` | Max size of one image |
+| `RATE_LIMIT_ENABLED` | no | `true` | In-memory per-process rate limiting |
 
 Configuration is validated at startup with Zod. Invalid or missing values stop the process with a clear message (secret values are never printed).
 
@@ -76,6 +94,7 @@ Run from the repository root:
 | `npm test` | Run all tests (MongoDB integration tests run only if `MONGODB_URI_TEST` is set) |
 | `npm run lint` | ESLint |
 | `npm run initdata --workspace=@savdox/api -- --id 123 --first-name Ali` | Print signed `initData` for local testing (dev only) |
+| `npm run seed:categories --workspace=@savdox/api` | Create the default category tree (idempotent) |
 
 ### Running the MongoDB integration tests
 
@@ -101,7 +120,7 @@ INIT_DATA=$(npm run -s initdata --workspace=@savdox/api)
 curl -H "Authorization: tma $INIT_DATA" http://localhost:4000/api/v1/users/me
 ```
 
-A Postman collection is in [`docs/postman/SAVDOX-API.postman_collection.json`](docs/postman/SAVDOX-API.postman_collection.json). Set its `initData` variable to the output of the generator.
+A Postman collection is in [`docs/postman/SAVDOX-API.postman_collection.json`](docs/postman/SAVDOX-API.postman_collection.json). Set its `initData` variable (regular user) and `adminInitData` variable (a user listed in `ADMIN_TELEGRAM_IDS`) to generator output, then run the folders in order. The requests save the created ids automatically. With newman, pass these as environment variables (`--env-var initData=…`), because collection variables take precedence over `--global-var`.
 
 ## Documentation
 

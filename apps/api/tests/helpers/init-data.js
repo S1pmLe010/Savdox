@@ -38,6 +38,13 @@ export function buildTestConfig(overrides = {}) {
     CORS_ORIGINS: [],
     TRUST_PROXY: false,
     JSON_BODY_LIMIT: '100kb',
+    ADMIN_TELEGRAM_IDS: [],
+    MAX_STORES_PER_OWNER: 3,
+    STORAGE_DRIVER: 'local',
+    LOCAL_UPLOAD_DIR: 'uploads-test',
+    PUBLIC_BASE_URL: 'http://localhost:4000',
+    UPLOAD_MAX_BYTES: 1024 * 1024,
+    RATE_LIMIT_ENABLED: false,
     ...overrides,
   };
 }

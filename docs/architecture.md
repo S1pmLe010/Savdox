@@ -60,7 +60,9 @@ Modules expose **factory functions** (`createAuthRouter({ authService })`) inste
 | 401 | Missing/invalid/expired Telegram authentication |
 | 403 | Authenticated but not allowed (e.g. blocked user, not the store owner) |
 | 404 | Missing resource or route |
-| 409 | Conflicts (duplicate keys; later: cart store conflict, stock conflicts) |
+| 409 | Conflicts (duplicate slug, store limit, image limit; later: cart store conflict, stock) |
+| 415 | Upload with a non-image `Content-Type` |
+| 429 | Rate limit exceeded |
 | 413 | Body too large |
 | 500 | Unexpected errors. The message is generic; details are only logged server-side |
 
@@ -82,13 +84,42 @@ Verification (in `modules/auth/telegram-init-data.js`):
 
 `POST /auth/telegram` creates or refreshes the user profile. The `authenticate` middleware resolves the user read-first (no write per request) and creates the account on first sight using an upsert, which is race-safe through the unique `telegramId` index. Blocked users get 403.
 
-## Authorization model (planned, partly in place)
+## Authorization model
 
-- **No single `role` field.** A user may be a customer and a store owner at once.
-- **Store owner** = `Store.ownerId === req.user._id`, checked in services for every seller operation (Phase 2).
-- **Customer** access to carts/orders is scoped by `customerId === req.user._id` in every query.
-- **Platform admin**: an explicit grant on the server side, never derivable from client input. The simplest safe option is an `ADMIN_TELEGRAM_IDS` env allow-list checked by a `requireAdmin` middleware; it will be introduced together with the admin module.
+- **No single `role` field.** A user may be a customer, a store owner and an admin at once.
+- **Store owner** = `Store.ownerId equals req.user._id`. Every seller operation loads the store (or the product's store) and checks this in the service via `getOwnedStoreOrThrow`. A missing store returns 404 and someone else's store returns 403 `STORE_FORBIDDEN`. Suspended stores are read-only for their owner (403 `STORE_SUSPENDED`).
+- **Server-controlled fields:** `ownerId`, `slug`, `status`, `logo`, `images` and a product's `storeId` are never accepted from clients. Zod schemas strip them, and tests verify this.
+- **Customer** access to carts/orders (Phase 3) will be scoped by `customerId === req.user._id` in every query.
+- **Platform admin:** granted only by the `ADMIN_TELEGRAM_IDS` env allow-list and checked by `requireAdmin` on every `/admin` route. Admins cannot be blocked through the API, and nobody can block themselves. `/users/me` returns `permissions.isAdmin` for the UI only.
 - The frontend hiding buttons is never a security control.
+
+## Image uploads and storage
+
+- Clients send the image as the **raw request body** with an image `Content-Type` (`image/jpeg`, `image/png`, `image/webp`), so no multipart dependency is needed. The body size is capped by `UPLOAD_MAX_BYTES`.
+- The declared type is not trusted. The real type is detected from **magic bytes**, which rejects SVG, HTML and other content renamed as an image.
+- Storage sits behind a two-method interface (`upload(buffer, { folder, ext, mime })` → `{ url, publicId }`, and `remove(publicId)`):
+  - `local` (development): writes under `LOCAL_UPLOAD_DIR`, served read-only at `/uploads` with path-traversal protection.
+  - `cloudinary` (production): signed REST uploads with no SDK; the API secret never leaves the server.
+- **Consistency:**
+  - If the database update fails after an upload, the new file is removed.
+  - A replaced logo or deleted image is removed best-effort; failures are logged, not returned.
+  - The 8-image limit is enforced with a conditional atomic `$push`, so concurrent uploads cannot exceed it.
+
+## Rate limiting
+
+An in-memory fixed-window limiter (`middlewares/rate-limit.js`, no dependency):
+
+| Scope | Limit |
+|---|---|
+| `/auth` | 30 requests/min per IP |
+| Seller and admin writes | 60 requests/min per user |
+| Uploads | 20 requests/min per user |
+
+Responses carry `RateLimit-*` headers, and over-limit requests get 429 `RATE_LIMITED` with `Retry-After`. Counters are per process. When running several instances, swap in a Redis store behind the same interface. Set `TRUST_PROXY=true` behind a reverse proxy so per-IP limits see the real client IP.
+
+## Public catalog queries
+
+Public product listings only include active products of active stores. The current implementation resolves active store ids first (`distinct`) and filters with `$in`, which is simple and always consistent. If the number of active stores grows into the tens of thousands, denormalise a `storeActive` flag onto products, updated when a store's status changes. Category filters include the category's active subcategories. Text search uses MongoDB text indexes with language `none`, which match whole words, not prefixes.
 
 ## Order integrity (design for Phase 3)
 

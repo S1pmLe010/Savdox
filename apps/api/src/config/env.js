@@ -47,6 +47,43 @@ const envSchema = z.object({
   /** Express "trust proxy" setting; enable only behind a known reverse proxy. */
   TRUST_PROXY: booleanFromString('false'),
   JSON_BODY_LIMIT: z.string().default('100kb'),
+
+  /**
+   * Comma-separated Telegram user ids with platform admin rights.
+   * Admin rights are granted ONLY here (server side), never from client input.
+   */
+  ADMIN_TELEGRAM_IDS: commaSeparatedList('').pipe(
+    z.array(
+      z
+        .string()
+        .regex(/^[1-9]\d{0,15}$/, 'ADMIN_TELEGRAM_IDS must contain positive integer Telegram ids')
+        .transform(Number),
+    ),
+  ),
+
+  /** Maximum number of stores one user may own. */
+  MAX_STORES_PER_OWNER: z.coerce.number().int().min(1).max(100).default(3),
+
+  /** Image storage: "local" (development) or "cloudinary". */
+  STORAGE_DRIVER: z.enum(['local', 'cloudinary']).default('local'),
+  /** local driver: directory for uploaded files and the public URL they are served from. */
+  LOCAL_UPLOAD_DIR: z.string().default('uploads'),
+  PUBLIC_BASE_URL: z.url().default('http://localhost:4000'),
+  /** cloudinary driver credentials (required when STORAGE_DRIVER=cloudinary). */
+  CLOUDINARY_CLOUD_NAME: z.string().optional(),
+  CLOUDINARY_API_KEY: z.string().optional(),
+  CLOUDINARY_API_SECRET: z.string().optional(),
+  /** Maximum size of one uploaded image, in bytes (default 5 MB). */
+  UPLOAD_MAX_BYTES: z.coerce.number().int().min(10_240).max(20 * 1024 * 1024).default(5 * 1024 * 1024),
+
+  /** In-memory rate limiting (per process). */
+  RATE_LIMIT_ENABLED: booleanFromString('true'),
+}).superRefine((env, ctx) => {
+  if (env.STORAGE_DRIVER === 'cloudinary') {
+    for (const key of ['CLOUDINARY_CLOUD_NAME', 'CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET']) {
+      if (!env[key]) ctx.addIssue({ code: 'custom', path: [key], message: `${key} is required when STORAGE_DRIVER=cloudinary` });
+    }
+  }
 });
 
 /**

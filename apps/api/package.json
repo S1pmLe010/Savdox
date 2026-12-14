@@ -14,7 +14,8 @@
     "test": "node --env-file-if-exists=.env.test --test --test-concurrency=1 \"tests/**/*.test.js\"",
     "test:unit": "node --test \"tests/unit/**/*.test.js\"",
     "lint": "eslint .",
-    "initdata": "node --env-file-if-exists=.env scripts/generate-init-data.js"
+    "initdata": "node --env-file-if-exists=.env scripts/generate-init-data.js",
+    "seed:categories": "node --env-file-if-exists=.env scripts/seed-categories.js"
   },
   "dependencies": {
     "cors": "^2.8.6",

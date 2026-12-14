@@ -21,6 +21,14 @@ describe('normalizeError', () => {
     assert.equal(normalizeError(cast).code, 'INVALID_ID');
   });
 
+  it('keeps 4xx statuses from Express internals', () => {
+    const forbidden = Object.assign(new Error('Forbidden /etc'), { status: 403, expose: true });
+    assert.equal(normalizeError(forbidden).statusCode, 403);
+    assert.doesNotMatch(normalizeError(forbidden).message, /etc/);
+    assert.equal(normalizeError(Object.assign(new Error('x'), { statusCode: 404 })).code, 'NOT_FOUND');
+    assert.equal(normalizeError(Object.assign(new Error('x'), { status: 503 })).statusCode, 500);
+  });
+
   it('hides internals of unexpected errors', () => {
     const normalized = normalizeError(new Error('connection string mongodb://user:secret@host'));
     assert.equal(normalized.statusCode, 500);

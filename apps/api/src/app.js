@@ -1,3 +1,4 @@
+import path from 'node:path';
 import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
@@ -6,24 +7,42 @@ import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { createAuthService } from './modules/auth/auth.service.js';
 import { createAuthenticate } from './modules/auth/auth.middleware.js';
 import { createUserRouter } from './modules/users/user.routes.js';
+import { createCategoryRouter } from './modules/categories/category.routes.js';
+import { createStoreService } from './modules/stores/store.service.js';
+import { createStoreRouter, createSellerStoreRouter } from './modules/stores/store.routes.js';
+import { createProductService } from './modules/products/product.service.js';
+import { createProductRouter, createSellerProductRouter } from './modules/products/product.routes.js';
+import { createAdminRouter } from './modules/admin/admin.routes.js';
+import { createStorage } from './modules/media/storage/index.js';
+import { createImageUpload } from './modules/media/image.js';
+import { createRequireAdmin } from './middlewares/require-admin.js';
+import { createRateLimiter } from './middlewares/rate-limit.js';
 import { notFoundHandler } from './middlewares/not-found.js';
 import { errorHandler } from './middlewares/error-handler.js';
 
 export const API_PREFIX = '/api/v1';
 
+const MINUTE = 60_000;
+
+/** Applies a limiter only to state-changing requests. */
+function onlyWrites(limiter) {
+  return (req, res, next) => (req.method === 'GET' || req.method === 'HEAD' ? next() : limiter(req, res, next));
+}
+
 /**
- * Builds the Express application. Configuration is injected (instead of read
- * from process.env here) so tests can create isolated app instances.
+ * Builds the Express application. Configuration and infrastructure are
+ * injected so tests can create isolated app instances.
  *
  * @param {ReturnType<import('./config/env.js').parseEnv>} config
+ * @param {{ storage?: ReturnType<typeof createStorage> }} [deps]
  */
-export function createApp(config) {
+export function createApp(config, { storage = createStorage(config) } = {}) {
   const app = express();
 
   app.disable('x-powered-by');
   app.set('trust proxy', config.TRUST_PROXY);
 
-  app.use(helmet());
+  app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
   app.use(
     cors({
       origin: config.CORS_ORIGINS.length > 0 ? config.CORS_ORIGINS : false,
@@ -32,16 +51,55 @@ export function createApp(config) {
   );
   app.use(express.json({ limit: config.JSON_BODY_LIMIT }));
 
+  if (storage.driver === 'local') {
+    app.use('/uploads', express.static(path.resolve(config.LOCAL_UPLOAD_DIR), { fallthrough: false, index: false }));
+  }
+
+  // --- cross-cutting -------------------------------------------------------
+  const rateLimitEnabled = config.RATE_LIMIT_ENABLED;
+  const authLimiter = createRateLimiter({ name: 'auth', windowMs: MINUTE, max: 30, enabled: rateLimitEnabled });
+  const writeLimiter = onlyWrites(
+    createRateLimiter({ name: 'write', windowMs: MINUTE, max: 60, enabled: rateLimitEnabled }),
+  );
+  const uploadLimiter = createRateLimiter({ name: 'upload', windowMs: MINUTE, max: 20, enabled: rateLimitEnabled });
+  const imageUpload = createImageUpload(config.UPLOAD_MAX_BYTES);
+
   const authService = createAuthService({
     botToken: config.TELEGRAM_BOT_TOKEN,
     maxAgeSeconds: config.TELEGRAM_AUTH_MAX_AGE_SECONDS,
   });
   const authenticate = createAuthenticate(authService);
+  const adminTelegramIds = config.ADMIN_TELEGRAM_IDS;
+  const requireAdmin = createRequireAdmin(adminTelegramIds);
 
+  const storeService = createStoreService({ storage, maxStoresPerOwner: config.MAX_STORES_PER_OWNER });
+  const productService = createProductService({ storage });
+
+  // --- routes --------------------------------------------------------------
   const api = express.Router();
   api.use('/health', createHealthRouter());
-  api.use('/auth', createAuthRouter({ authService }));
-  api.use('/users', createUserRouter({ authenticate }));
+  api.use('/auth', authLimiter, createAuthRouter({ authService }));
+  api.use('/users', createUserRouter({ authenticate, adminTelegramIds }));
+
+  api.use('/categories', createCategoryRouter());
+  api.use('/stores', createStoreRouter({ storeService }));
+  api.use('/products', createProductRouter({ productService }));
+
+  api.use(
+    '/seller/stores',
+    authenticate,
+    writeLimiter,
+    createSellerStoreRouter({ storeService, imageUpload, uploadLimiter }),
+  );
+  api.use(
+    '/seller/products',
+    authenticate,
+    writeLimiter,
+    createSellerProductRouter({ productService, imageUpload, uploadLimiter }),
+  );
+
+  api.use('/admin', createAdminRouter({ authenticate, requireAdmin, storeService, adminTelegramIds, writeLimiter }));
+
   app.use(API_PREFIX, api);
 
   app.use(notFoundHandler);
