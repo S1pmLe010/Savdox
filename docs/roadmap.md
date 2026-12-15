@@ -29,7 +29,7 @@ Deferred from Phase 2 (small follow-ups): Telegram notification to the owner whe
 
 Deferred from Phase 3: admin order overview (`/admin/orders`); order event notifications to the seller and customer (Phase 5); an automatic expiry of long-pending orders (needs a scheduler).
 
-## Phase 4 — Telegram Mini App (React + Vite) ✅ (this phase)
+## Phase 4 — Telegram Mini App (React + Vite) ✅
 - `apps/web`: React 19, React Router (hash routing, works inside Telegram), TanStack Query, plain CSS on Telegram theme variables.
 - Auth: `Telegram.WebApp.initData` sent as `Authorization: tma …` on every request; the server verifies it. Dev-only `VITE_DEV_INIT_DATA` fallback, never in production builds.
 - Customer: home (categories, stores, new products), search with filters and sorting, store page, product page with gallery, single-store cart (with replace-cart confirmation), checkout (delivery or pickup, server-calculated totals, `Idempotency-Key` per attempt), order list, order tracking with progress and history, cancellation while pending, profile (phone, language).
@@ -38,10 +38,18 @@ Deferred from Phase 3: admin order overview (`/admin/orders`); order event notif
 - Uzbek and Russian UI (auto-detected from Telegram, switchable in profile).
 - Tests: Vitest (formatting, API client, i18n parity, order helpers, form payloads, auth gate, seller order actions) and a Playwright E2E against the real API.
 
-Not in this phase: Telegram bot, notifications, deployment.
 
-## Phase 5 — Bot and notifications
-Telegraf bot (`/start`, Mini App launch button, deep links via `start_param`); `notifications` module storing in-app notifications and sending Telegram messages on order events (new order → seller, status change → customer), with retry-safe delivery.
+
+## Phase 5 — Bot and notifications ✅ (this phase)
+- **Telegraf bot** in the API process: `/start` (Mini App button), `/orders` (last 5 orders), `/seller` (own stores with pending-order counts), `/help`. Private chats only; blocked users are refused. Updates arrive by long polling (`BOT_MODE=polling`, one process) or by webhook (`BOT_MODE=webhook`, verified with Telegram's secret header).
+- **Seller quick actions:** new-order messages carry buttons for the next valid status (confirm → preparing → delivering / ready → completed). Pressing one calls the same order service as the HTTP API, so ownership and transitions are enforced identically; stale or foreign buttons are refused. Cancelling needs a reason and stays in the Mini App.
+- **Transactional outbox** (`notifications` collection): new order → seller, status change and seller cancellation → customer, customer cancellation → seller, store approved/suspended → owner. Rows are written in the same transaction as the change.
+- **Delivery worker:** atomic claim with a lease (safe with several API processes, crash-recoverable), retries with exponential backoff, honours Telegram's `retry_after`, gives up permanently on blocked/unknown chats, expires messages older than `NOTIFICATION_MAX_AGE_SECONDS`, paced below Telegram's rate limit. Messages are rendered in the recipient's language (uz/ru) with HTML escaping of all user content.
+- **Deep links:** `https://t.me/<bot>/<app>?startapp=s_<slug>|p_<id>|o_<id>` opens a store, product or order in the Mini App; sellers get a "Share" button for active stores (needs `VITE_TELEGRAM_APP_LINK`).
+- `npm run bot:setup` (explicit, never automatic): commands, menu button, webhook registration, info.
+- Tests against a fake Bot API server through real Telegraf: outbox atomicity (nothing queued on a failed checkout, once on idempotent replay), bot permissions, worker retries/expiry/concurrency/lease recovery, webhook secret.
+
+Not in this phase: an in-app notification inbox (Telegram messages are the notifications for the MVP), cleanup of old notification rows, deployment.
 
 ## Phase 6 — Reviews and analytics
 Reviews for completed orders (`/products/:id/reviews`); seller analytics (`/seller/analytics`: revenue, order counts, top products) via aggregation pipelines.

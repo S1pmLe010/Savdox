@@ -6,6 +6,7 @@ import { EmptyState, Notice, Page, Price, QueryView, StatusBadge, Thumb } from '
 import { ImagePicker } from '../../components/ImagePicker.jsx';
 import { useToast } from '../../components/Toast.jsx';
 import { OrderRow } from '../OrdersPage.jsx';
+import { shareLink, storeShareLink } from '../../lib/deepLinks.js';
 
 const ORDER_FILTERS = ['', 'pending', 'confirmed', 'preparing', 'delivering', 'ready_for_pickup', 'completed', 'cancelled'];
 
@@ -122,6 +123,18 @@ export function SellerStorePage() {
             <Link className="btn btn-secondary" to={`/seller/stores/${s.id}/edit`}>
               ⚙️ {t('seller.settings')}
             </Link>
+            {s.status === 'active' && storeShareLink(s.slug) && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={async () => {
+                  const result = await shareLink(storeShareLink(s.slug), s.name);
+                  if (result === 'copied') toast(t('seller.linkCopied'));
+                }}
+              >
+                🔗 {t('seller.share')}
+              </button>
+            )}
           </div>
 
           <div className="segmented" role="tablist">

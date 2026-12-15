@@ -61,3 +61,10 @@ export function canCustomerCancel(status) {
 export function isFinalStatus(status) {
   return status === 'completed' || status === 'cancelled';
 }
+
+/** Forward (non-cancel) statuses a seller can move this order to next. */
+export function sellerForwardStatuses({ status, deliveryMethod }) {
+  return (SELLER_TRANSITIONS[status] ?? []).filter(
+    (to) => to !== 'cancelled' && checkSellerTransition({ from: status, to, deliveryMethod }).ok,
+  );
+}

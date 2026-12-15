@@ -112,3 +112,22 @@ describe('api client', () => {
     expect(error.code).toBe('NETWORK_ERROR');
   });
 });
+
+describe('deep links', async () => {
+  const { routeForStartParam, storeShareLink } = await import('../src/lib/deepLinks.js');
+  it('maps known start_param values to routes', () => {
+    expect(routeForStartParam('s_gullar-olami')).toBe('/stores/gullar-olami');
+    expect(routeForStartParam('p_65a1b2c3d4e5f6a7b8c9d0e1')).toBe('/products/65a1b2c3d4e5f6a7b8c9d0e1');
+    expect(routeForStartParam('o_65a1b2c3d4e5f6a7b8c9d0e1')).toBe('/orders/65a1b2c3d4e5f6a7b8c9d0e1');
+  });
+  it('ignores unknown or malformed values', () => {
+    for (const bad of [null, undefined, '', 'x_1', 's_../admin', 'p_123', 's_Gullar', 'o_65a1b2c3d4e5f6a7b8c9d0e1/../x']) {
+      expect(routeForStartParam(bad)).toBe(null);
+    }
+  });
+  it('builds share links only from a valid t.me app link', () => {
+    expect(storeShareLink('gullar', 'https://t.me/savdox_bot/app')).toBe('https://t.me/savdox_bot/app?startapp=s_gullar');
+    expect(storeShareLink('gullar', 'https://evil.example/app')).toBe(null);
+    expect(storeShareLink('gullar', undefined)).toBe(null);
+  });
+});

@@ -5,6 +5,7 @@ import { slugify } from '../../utils/text.js';
 import { buildPageMeta, toSkipLimit } from '../../utils/pagination.js';
 import { assertActiveCategories } from '../categories/category.service.js';
 import { removeStoredFileQuietly } from '../media/safe-remove.js';
+import { enqueueStoreStatus, signalNotificationsQueued } from '../notifications/notification.service.js';
 
 const SLUG_ATTEMPTS = 5;
 
@@ -156,12 +157,17 @@ export function createStoreService({ storage, maxStoresPerOwner }) {
   }
 
   async function adminSetStatus(storeId, { status, reason }) {
+    const previous = await Store.findById(storeId, { status: 1 }).lean();
     const store = await Store.findByIdAndUpdate(
       storeId,
       status === 'active' ? { $set: { status }, $unset: { statusReason: '' } } : { $set: { status, statusReason: reason } },
       { returnDocument: 'after', runValidators: true },
     );
     if (!store) throw AppError.notFound('Store not found', 'STORE_NOT_FOUND');
+    if (previous && previous.status !== store.status) {
+      await enqueueStoreStatus(store);
+      signalNotificationsQueued();
+    }
     return toOwnerStore(store);
   }
 

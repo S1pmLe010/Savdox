@@ -10,6 +10,12 @@ import { getOwnedStoreOrThrow } from '../stores/store.service.js';
 import { calculateTotals, isDeliveryMethodEnabled } from './order.pricing.js';
 import { canCustomerCancel, checkSellerTransition } from './order.status.js';
 import { generateOrderNumber } from './order.number.js';
+import {
+  enqueueOrderCancelledByCustomer,
+  enqueueOrderCreated,
+  enqueueOrderStatus,
+  signalNotificationsQueued,
+} from '../notifications/notification.service.js';
 
 const ORDER_NUMBER_ATTEMPTS = 3;
 
@@ -97,6 +103,7 @@ export async function checkout(user, { idempotencyKey, deliveryMethod, deliveryA
       const result = await inTransaction((session) =>
         placeOrder(session, user, { idempotencyKey, deliveryMethod, deliveryAddress, phone, customerNote }),
       );
+      if (!result.replayed) signalNotificationsQueued();
       return { order: toOrderView(result.order), replayed: result.replayed };
     } catch (error) {
       if (error?.code === 11000 && error.keyPattern?.orderNumber && attempt < ORDER_NUMBER_ATTEMPTS) continue;
@@ -193,6 +200,8 @@ async function placeOrder(session, user, { idempotencyKey, deliveryMethod, deliv
 
   // Clear the cart only as part of the successful transaction.
   await Cart.updateOne({ _id: cart._id }, { $set: { items: [], storeId: null }, $inc: { __v: 1 } }, { session });
+  // Notify the seller: queued in the same transaction, delivered by the worker.
+  await enqueueOrderCreated(session, order, store);
   return { order, replayed: false };
 }
 
@@ -204,7 +213,7 @@ async function placeOrder(session, user, { idempotencyKey, deliveryMethod, deliv
  */
 async function cancelOrder(orderId, { fromStatus, by, reason }) {
   await assertTransactionsSupported();
-  return inTransaction(async (session) => {
+  const cancelled = await inTransaction(async (session) => {
     const order = await Order.findOneAndUpdate(
       { _id: orderId, status: fromStatus },
       {
@@ -217,8 +226,16 @@ async function cancelOrder(orderId, { fromStatus, by, reason }) {
     for (const item of order.items) {
       await Product.updateOne({ _id: item.productId }, { $inc: { stock: item.quantity } }, { session });
     }
+    if (by === 'customer') {
+      const store = await Store.findById(order.storeId, { ownerId: 1 }).session(session);
+      if (store) await enqueueOrderCancelledByCustomer(session, order, store, { reason });
+    } else {
+      await enqueueOrderStatus(session, order, { reason });
+    }
     return order;
   });
+  signalNotificationsQueued();
+  return cancelled;
 }
 
 async function getCustomerOrderOrThrow(orderId, user) {
@@ -289,14 +306,21 @@ export async function updateSellerOrderStatus(user, orderId, { status: to, reaso
   }
 
   // Conditional on the current status so concurrent updates cannot both apply.
-  const updated = await Order.findOneAndUpdate(
-    { _id: order._id, status: order.status },
-    {
-      $set: { status: to, ...(to === 'completed' && { paymentStatus: 'paid' }) },
-      $push: { statusHistory: historyEvent(to, 'seller', reason) },
-    },
-    { returnDocument: 'after' },
-  );
-  if (!updated) throw AppError.conflict('The order status has changed, please reload it', 'ORDER_STATUS_CHANGED');
+  // The customer notification is queued in the same transaction.
+  await assertTransactionsSupported();
+  const updated = await inTransaction(async (session) => {
+    const result = await Order.findOneAndUpdate(
+      { _id: order._id, status: order.status },
+      {
+        $set: { status: to, ...(to === 'completed' && { paymentStatus: 'paid' }) },
+        $push: { statusHistory: historyEvent(to, 'seller', reason) },
+      },
+      { session, returnDocument: 'after' },
+    );
+    if (!result) throw AppError.conflict('The order status has changed, please reload it', 'ORDER_STATUS_CHANGED');
+    await enqueueOrderStatus(session, result, { reason });
+    return result;
+  });
+  signalNotificationsQueued();
   return toOrderView(updated);
 }

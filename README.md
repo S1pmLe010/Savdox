@@ -2,7 +2,7 @@
 
 Telegram-based multi-vendor commerce platform: stores run digital storefronts, customers browse, order (cash, seller delivery) and track orders through a Telegram Bot and Mini App.
 
-> **Status: Phase 4 — Telegram Mini App.** Implemented:
+> **Status: Phase 5 — bot and notifications.** Implemented:
 > - **Phase 1 foundation:** Express 5 API, configuration, MongoDB, error handling, validation, health check, secure Telegram Mini App authentication, users.
 > - **Phase 2 catalog:** categories, stores, products, image uploads (local or Cloudinary), the admin module, rate limiting.
 > - **Phase 3 cart and orders:**
@@ -10,8 +10,9 @@ Telegram-based multi-vendor commerce platform: stores run digital storefronts, c
 >   - transactional checkout: server-side prices, atomic stock reservation, product snapshots, `Idempotency-Key` protection;
 >   - order status flow for sellers, customer and seller cancellation with stock restoration.
 > - **Phase 4 Mini App** (`apps/web`, React + Vite): customer flows (stores, products, search, cart, checkout, order tracking), seller flows (store setup, products and images, order processing), an admin store-moderation screen, and Uzbek/Russian UI.
+>- **Phase 5 bot and notifications:** Telegraf bot (`/start`, `/orders`, `/seller`, quick seller actions on new orders), Telegram notifications for order and store events through a transactional outbox with a retrying worker, and Mini App deep links.
 >
-> The bot and notifications are **not** built yet. Nothing is deployed. See [docs/roadmap.md](docs/roadmap.md).
+> Nothing is deployed. See [docs/roadmap.md](docs/roadmap.md).
 
 ## Repository layout
 
@@ -22,11 +23,11 @@ Telegram-based multi-vendor commerce platform: stores run digital storefronts, c
 │       ├── src/
 │       │   ├── config/      # env validation, MongoDB connection
 │       │   ├── middlewares/ # validation, 404, central error handler
-│       │   ├── modules/     # auth, users, health, categories, stores, products, media, admin, cart, orders
+│       │   ├── modules/     # auth, users, health, categories, stores, products, media, admin, cart, orders, notifications, telegram
 │       │   ├── utils/       # AppError, response envelopes, logger
 │       │   ├── app.js       # Express app factory (no side effects)
 │       │   └── server.js    # process entry point: config, DB, listen, shutdown
-│       ├── scripts/         # dev tools (signed initData generator, category seed)
+│       ├── scripts/         # dev tools (initData generator, category seed, bot setup)
 │       └── tests/           # node:test unit + integration tests
 │   └── web/                 # Telegram Mini App (React + Vite)
 │       ├── src/
@@ -94,6 +95,13 @@ MONGODB_URI=mongodb://127.0.0.1:27017/savdox?replicaSet=rs0&directConnection=tru
 | `CLOUDINARY_CLOUD_NAME` / `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` | when `cloudinary` | — | Cloudinary credentials (server-side only) |
 | `UPLOAD_MAX_BYTES` | no | `5242880` | Max size of one image |
 | `RATE_LIMIT_ENABLED` | no | `true` | In-memory per-process rate limiting |
+| `BOT_MODE` | no | `off` | `off`, `polling` (one process only) or `webhook` |
+| `TELEGRAM_WEBHOOK_SECRET` | when `webhook` | — | 32–256 chars `A-Za-z0-9_-`; Telegram sends it in `X-Telegram-Bot-Api-Secret-Token` |
+| `MINI_APP_URL` | no | — | Public **https** URL of the Mini App, used for "Open" buttons |
+| `TELEGRAM_API_ROOT` | no | `https://api.telegram.org` | Change only for a self-hosted Bot API server |
+| `NOTIFICATIONS_ENABLED` | no | `false` | Send queued notifications (the outbox is written either way) |
+| `NOTIFICATION_POLL_INTERVAL_MS` | no | `2000` | Worker poll interval (new orders also wake it immediately) |
+| `NOTIFICATION_MAX_AGE_SECONDS` | no | `86400` | Older queued notifications are marked `expired` instead of sent |
 
 Configuration is validated at startup with Zod. Invalid or missing values stop the process with a clear message (secret values are never printed).
 
@@ -109,6 +117,7 @@ Run from the repository root:
 | `npm run lint` | ESLint |
 | `npm run initdata --workspace=@savdox/api -- --id 123 --first-name Ali` | Print signed `initData` for local testing (dev only) |
 | `npm run seed:categories --workspace=@savdox/api` | Create the default category tree (idempotent) |
+| `npm run bot:setup --workspace=@savdox/api -- <info\|commands\|menu\|webhook --url …\|delete-webhook>` | Configure the real bot (explicit; the API never changes bot settings itself) |
 | `npm run dev:web` | Start the Mini App dev server on http://localhost:5173 (proxies `/api` and `/uploads` to :4000) |
 | `npm run build:web` | Production build of the Mini App into `apps/web/dist` |
 | `npm run test --workspace=@savdox/web` | Mini App unit and component tests (Vitest) |
@@ -137,7 +146,37 @@ INIT_DATA=$(npm run -s initdata --workspace=@savdox/api)
 curl -H "Authorization: tma $INIT_DATA" http://localhost:4000/api/v1/users/me
 ```
 
-A Postman collection is in [`docs/postman/SAVDOX-API.postman_collection.json`](docs/postman/SAVDOX-API.postman_collection.json). Set its `initData` (seller), `adminInitData` (a user listed in `ADMIN_TELEGRAM_IDS`) and `customerInitData` (a different user who places orders) variables to generator output, each with a different `--id`, then run the folders in order. The requests save the created ids automatically. With newman, pass these as environment variables (`--env-var initData=…`), because collection variables take precedence over `--global-var`.
+A Postman collection is in [`docs/postman/SAVDOX-API.postman_collection.json`](docs/postman/SAVDOX-API.postman_collection.json). Set its `initData` (seller), `adminInitData` (a user listed in `ADMIN_TELEGRAM_IDS`) and `customerInitData` (a different user who places orders) variables to generator output, each with a different `--id`, then run the folders in order. The requests save the created ids automatically. With newman, pass these as environment variables (`--env-var initData=…`), because collection variables take precedence over `--global-var`. The two upload requests have an empty file field: choose an image in Postman (or set `body.file.src` in a copy of the collection for newman).
+
+## Running the bot
+
+The bot runs inside the API process. With a **real** bot token in `apps/api/.env`:
+
+Development (long polling, no public URL needed):
+
+```bash
+npm run bot:setup --workspace=@savdox/api -- delete-webhook
+```
+
+```bash
+npm run bot:setup --workspace=@savdox/api -- commands
+```
+
+Then set `BOT_MODE=polling`, `NOTIFICATIONS_ENABLED=true` and `MINI_APP_URL=https://…` in `apps/api/.env` and start the API. Run polling in **one** process only.
+
+Production (webhook): set `BOT_MODE=webhook` and a generated `TELEGRAM_WEBHOOK_SECRET` (e.g. `openssl rand -hex 32`), deploy the API behind HTTPS, then register the webhook and the menu button:
+
+```bash
+npm run bot:setup --workspace=@savdox/api -- webhook --url https://<api-host>/api/v1/telegram/webhook
+```
+
+```bash
+npm run bot:setup --workspace=@savdox/api -- menu
+```
+
+Users receive notifications only after pressing **Start** in the bot (a Telegram rule). The seller's "new order" message has buttons to move the order forward; cancelling (which needs a reason) is done in the Mini App.
+
+For share links, create a Mini App in @BotFather (`/newapp`) and set `VITE_TELEGRAM_APP_LINK=https://t.me/<bot>/<app>` when building `apps/web`. Links like `…?startapp=s_<store-slug>` open that store.
 
 ## Running the Mini App
 
@@ -175,5 +214,6 @@ It drives a seller, an admin and a customer through the full flow (store → app
 ## Security notes
 
 - Never commit `.env` files (they are git-ignored). Only `.env.example` files with empty or local placeholder values are tracked.
+- Bot settings and the webhook are changed only by running `bot:setup` explicitly. The webhook is rejected without the secret header, and bot buttons go through the same permission checks as the API.
 - The Mini App hides seller/admin controls only for convenience; every permission is enforced by the API.
 - The bot token never leaves the server. Clients prove their identity only with Telegram-signed `initData`. Client-supplied user IDs, roles, prices or ownership are never trusted.

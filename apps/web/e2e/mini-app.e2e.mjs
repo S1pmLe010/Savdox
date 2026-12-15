@@ -36,18 +36,18 @@ function initDataFor(id, firstName, lang = 'uz') {
 
 const browser = await chromium.launch();
 
-async function persona(id, name, lang = 'uz') {
+async function persona(id, name, lang = 'uz', { startParam } = {}) {
   const initData = initDataFor(id, name, lang);
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: lang });
   // The real SDK is not reachable in CI; stub it and provide a minimal WebApp object.
   await context.route('https://telegram.org/**', (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: '' }));
   await context.addInitScript(
-    ({ initData, lang }) => {
+    ({ initData, lang, startParam }) => {
       const noop = () => {};
       window.Telegram = {
         WebApp: {
           initData,
-          initDataUnsafe: { user: { language_code: lang } },
+          initDataUnsafe: { user: { language_code: lang }, ...(startParam && { start_param: startParam }) },
           version: '7.10',
           isVersionAtLeast: () => true,
           ready: noop,
@@ -59,7 +59,7 @@ async function persona(id, name, lang = 'uz') {
         },
       };
     },
-    { initData, lang },
+    { initData, lang, startParam },
   );
   const page = await context.newPage();
   const errors = [];
@@ -210,7 +210,14 @@ try {
   await shot(ruCustomer.page, '12-ru-product');
   step('Russian UI is selected from Telegram language_code');
 
-  const allErrors = [seller, admin, customer, ruCustomer].flatMap((p) => p.errors);
+  // ------------------------------------------------------------ deep link (t.me/<bot>/<app>?startapp=p_<id>)
+  const linked = await persona(500000000 + (Date.now() % 1_000_000), 'Link', 'uz', { startParam: `p_${productId}` });
+  await linked.page.goto(BASE);
+  await linked.page.waitForURL(new RegExp(`#/products/${productId}$`));
+  await linked.page.getByRole('button', { name: "Savatga qo'shish" }).waitFor();
+  step('startapp deep link opens the product screen');
+
+  const allErrors = [seller, admin, customer, ruCustomer, linked].flatMap((p) => p.errors);
   assert.deepEqual(allErrors, [], `browser errors: ${allErrors.join('\n')}`);
   console.log(`\nAll E2E steps passed. Screenshots: ${SHOTS}`);
 } finally {

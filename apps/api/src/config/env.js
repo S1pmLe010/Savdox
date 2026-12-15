@@ -78,7 +78,34 @@ const envSchema = z.object({
 
   /** In-memory rate limiting (per process). */
   RATE_LIMIT_ENABLED: booleanFromString('true'),
+
+  /**
+   * Telegram bot updates: "off" (default), "polling" (getUpdates; ONE process only)
+   * or "webhook" (POST /api/v1/telegram/webhook, verified by TELEGRAM_WEBHOOK_SECRET).
+   */
+  BOT_MODE: z.enum(['off', 'polling', 'webhook']).default('off'),
+  /** Secret Telegram sends in X-Telegram-Bot-Api-Secret-Token (required for webhook mode). */
+  TELEGRAM_WEBHOOK_SECRET: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{32,256}$/, 'TELEGRAM_WEBHOOK_SECRET must be 32-256 characters: A-Z, a-z, 0-9, _ or -')
+    .optional(),
+  /** Bot API base URL. Only change it for a self-hosted Bot API server or tests. */
+  TELEGRAM_API_ROOT: z.url().default('https://api.telegram.org'),
+  /** Public HTTPS URL of the Mini App; used for "Open" buttons in bot messages. */
+  MINI_APP_URL: z
+    .url()
+    .refine((value) => value.startsWith('https://'), 'MINI_APP_URL must be an https:// URL (Telegram requirement)')
+    .optional(),
+
+  /** Sends queued notifications through the bot (the outbox is always written). */
+  NOTIFICATIONS_ENABLED: booleanFromString('false'),
+  NOTIFICATION_POLL_INTERVAL_MS: z.coerce.number().int().min(200).max(60_000).default(2000),
+  /** Notifications older than this are not sent any more (marked "expired"). */
+  NOTIFICATION_MAX_AGE_SECONDS: z.coerce.number().int().min(60).default(86_400),
 }).superRefine((env, ctx) => {
+  if (env.BOT_MODE === 'webhook' && !env.TELEGRAM_WEBHOOK_SECRET) {
+    ctx.addIssue({ code: 'custom', path: ['TELEGRAM_WEBHOOK_SECRET'], message: 'TELEGRAM_WEBHOOK_SECRET is required when BOT_MODE=webhook' });
+  }
   if (env.STORAGE_DRIVER === 'cloudinary') {
     for (const key of ['CLOUDINARY_CLOUD_NAME', 'CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET']) {
       if (!env[key]) ctx.addIssue({ code: 'custom', path: [key], message: `${key} is required when STORAGE_DRIVER=cloudinary` });

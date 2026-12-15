@@ -20,6 +20,8 @@ import { createImageUpload } from './modules/media/image.js';
 import { createRequireAdmin } from './middlewares/require-admin.js';
 import { createRateLimiter } from './middlewares/rate-limit.js';
 import { notFoundHandler } from './middlewares/not-found.js';
+import { logger } from './utils/logger.js';
+import { createTelegramWebhookRouter } from './modules/telegram/webhook.routes.js';
 import { errorHandler } from './middlewares/error-handler.js';
 
 export const API_PREFIX = '/api/v1';
@@ -38,7 +40,12 @@ function onlyWrites(limiter) {
  * @param {ReturnType<import('./config/env.js').parseEnv>} config
  * @param {{ storage?: ReturnType<typeof createStorage> }} [deps]
  */
-export function createApp(config, { storage = createStorage(config) } = {}) {
+/**
+ * @param {object} config validated env
+ * @param {{ storage?: object, bot?: import('telegraf').Telegraf }} [deps]
+ *   `bot` is mounted at /telegram/webhook only when BOT_MODE=webhook.
+ */
+export function createApp(config, { storage = createStorage(config), bot } = {}) {
   const app = express();
 
   app.disable('x-powered-by');
@@ -106,6 +113,10 @@ export function createApp(config, { storage = createStorage(config) } = {}) {
   api.use('/seller/orders', authenticate, writeLimiter, createSellerOrderRouter());
 
   api.use('/admin', createAdminRouter({ authenticate, requireAdmin, storeService, adminTelegramIds, writeLimiter }));
+
+  if (bot && config.BOT_MODE === 'webhook') {
+    api.use('/telegram', createTelegramWebhookRouter({ bot, secret: config.TELEGRAM_WEBHOOK_SECRET, logger }));
+  }
 
   app.use(API_PREFIX, api);
 

@@ -594,6 +594,24 @@ Allowed transitions:
 
 ---
 
+# Phase 5 — Telegram
+
+## POST /telegram/webhook
+
+Receives bot updates from Telegram. Mounted **only** when `BOT_MODE=webhook`; otherwise 404.
+
+| Header | Required | Notes |
+|---|---|---|
+| `X-Telegram-Bot-Api-Secret-Token` | yes | Must equal `TELEGRAM_WEBHOOK_SECRET` (registered with `npm run bot:setup -- webhook --url …`) |
+
+| Status | When |
+|---|---|
+| 200 | Update accepted (also when a handler failed: Telegram would otherwise redeliver it; the error is logged) |
+| 400 `INVALID_UPDATE` | Body is not a Telegram update (`update_id` missing) |
+| 401 `WEBHOOK_UNAUTHORIZED` | Secret header missing or wrong |
+
+Not called by the Mini App and not rate limited. Notifications have no public endpoint: they are produced by order and store changes and delivered by the bot.
+
 ## Postman
 
 Import `docs/postman/SAVDOX-API.postman_collection.json`. Set the `baseUrl` and `initData` collection variables. Each request has test assertions.

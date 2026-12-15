@@ -87,6 +87,26 @@ Indexes: `{ storeId: 1, status: 1, createdAt: -1 }`, `{ status: 1, categoryId: 1
 
 Public visibility = `status: active` **and** the store is `active`. Money is stored as integers to avoid floating-point errors.
 
+## notifications (implemented — transactional outbox)
+
+One row per Telegram message to send. Rows are inserted **in the same transaction** as the change they announce, so a notification exists if and only if that change committed.
+
+| Field | Notes |
+|---|---|
+| `type` | `order_created` (→ seller), `order_status` (→ customer), `order_cancelled_by_customer` (→ seller), `store_status` (→ store owner) |
+| `userId`, `chatId` | Recipient; `chatId` is the Telegram user id (private chat) |
+| `payload` | Snapshot needed to render the message (order number, items, totals, reason…); rendered at send time in the recipient's language |
+| `dedupeKey` | Unique, e.g. `order_status:<orderId>:<status>`, so one event is never queued twice |
+| `status` | `pending` → `sending` → `sent` / `failed` / `expired` |
+| `attempts`, `nextAttemptAt`, `lockedUntil`, `lastError` | Retry and lease bookkeeping for the worker |
+| `sentAt`, `telegramMessageId` | Set on delivery |
+
+Indexes: `{ dedupeKey: 1 }` unique; `{ status: 1, nextAttemptAt: 1 }` (worker queue); `{ userId: 1, createdAt: -1 }`.
+
+Store moderation notifications are written right after the status update (not in a transaction: moderation does not require a replica set); a failure there is logged and never fails the admin request.
+
+Old rows are not deleted yet. A TTL cleanup of `sent`/`failed`/`expired` rows is a Phase 7 item.
+
 ## Planned collections
 
 ## carts (implemented)
@@ -126,9 +146,6 @@ Indexes:
 - `{ customerId: 1, idempotencyKey: 1 }` unique (duplicate-submission protection);
 - `{ customerId: 1, createdAt: -1 }`;
 - `{ storeId: 1, status: 1, createdAt: -1 }`.
-
-### notifications
-`userId`, `type`, `title`, `message`, `data`, `isRead`, `createdAt`. Index: `{ userId: 1, isRead: 1, createdAt: -1 }`.
 
 ### reviews
 `customerId`, `storeId`, `productId`, `orderId`, `rating` (1–5), `comment`, `createdAt`. Only for completed orders. Unique `{ orderId: 1, productId: 1 }`; index `{ productId: 1, createdAt: -1 }`, `{ storeId: 1 }`.

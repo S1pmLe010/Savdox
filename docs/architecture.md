@@ -7,7 +7,7 @@ SAVDOX is a **modular monolith**: one deployable Node.js API process, internally
 ```
 Telegram client ──► Mini App (React + Vite)          ──HTTPS──► API (Express 5) ──► MongoDB (replica set)
        │                                                          ▲
-       └──────────────► Bot (Telegraf, Phase 5) ──────────────────┘  (shared services / notifications)
+       └──────────────► Bot (Telegraf, same process) ─────────────┘  (same services; notification worker)
 ```
 
 ## Tech stack (MVP, fixed)
@@ -164,6 +164,23 @@ pending ──► confirmed ──► preparing ──► delivering ───�
 - **No lost or double updates:** every transition is a conditional update on the current status. Two concurrent updates cannot both apply; the loser gets 409 `ORDER_STATUS_CHANGED`.
 - **Stock is restored exactly once:** cancellation changes the status and restores stock in one transaction, so concurrent cancel requests cannot restore stock twice.
 - **Known limitation:** sellers set `stock` as an absolute value through `PATCH /seller/products/:id`. If a seller edits stock at the same moment a checkout reserves it, the seller's value wins. This is acceptable for the MVP; relative adjustments can be added later.
+
+## Bot and notifications
+
+The bot (`modules/telegram`) and the notification worker (`modules/notifications`) run **inside the API process**; there is no separate service.
+
+```
+order/store change ──(same MongoDB transaction)──► notifications (outbox, status=pending)
+                                                          │  claimed atomically with a lease
+                                   worker (poll + wake) ──┴──► Bot API sendMessage ──► Telegram
+```
+
+- **Why an outbox:** the HTTP request never waits for Telegram, a Telegram outage never fails an order, and a notification cannot exist for a change that was rolled back (or be lost for one that committed).
+- **Delivery:** at-least-once. Each row is claimed by one worker (`findOneAndUpdate` to `sending` with `lockedUntil`); a crashed worker's lease expires and the row is retried. A crash between Telegram accepting a message and the `sent` update can rarely duplicate a message; it can never lose one.
+- **Errors:** 403/400 (blocked bot, user never pressed Start, bad markup) → `failed`, no retry. 429 → retry after Telegram's `retry_after`. Network/5xx → exponential backoff (5 s, 10 s, 20 s … max 15 min, 6 attempts). Older than `NOTIFICATION_MAX_AGE_SECONDS` → `expired`.
+- **Users who never started the bot** cannot receive messages (Telegram rule); their notifications end as `failed` with "chat not found". The Mini App still shows everything.
+- **Bot identity:** bot updates come only from Telegram (long polling, or the webhook protected by `X-Telegram-Bot-Api-Secret-Token`, compared in constant time), so `ctx.from` is trusted there. Button presses reuse the order service, so a seller can only act on their own store's orders, through valid transitions.
+- **Modes:** `BOT_MODE=off` (default) runs neither; `polling` must run in exactly one process; `webhook` works with any number of processes. The worker runs only when `NOTIFICATIONS_ENABLED=true`; otherwise rows are still queued and are sent (or expire) once it is enabled.
 
 ## Mini App (frontend)
 

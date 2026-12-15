@@ -1,5 +1,6 @@
-import { useEffect } from 'react';
-import { HashRouter, Route, Routes } from 'react-router';
+import { useEffect, useRef } from 'react';
+import { HashRouter, Route, Routes, useNavigate } from 'react-router';
+import { getStartParam, routeForStartParam } from './lib/deepLinks.js';
 import { useI18n } from './i18n/I18nProvider.jsx';
 import { useLogin, useMe } from './hooks/queries.js';
 import { getInitData, initTelegram } from './lib/telegram.js';
@@ -29,6 +30,19 @@ function AdminOnly({ children }) {
   // UI convenience only: the API enforces admin access on every /admin request.
   if (!me.data?.permissions?.isAdmin) return <EmptyState icon="🔒" title={t('error.FORBIDDEN')} />;
   return children;
+}
+
+/** Opens the screen requested by a t.me/<bot>/<app>?startapp=... link, once per launch. */
+function StartParamRedirect() {
+  const navigate = useNavigate();
+  const handled = useRef(false);
+  useEffect(() => {
+    if (handled.current) return;
+    handled.current = true;
+    const route = routeForStartParam(getStartParam());
+    if (route && window.location.hash.replace(/^#/, '') in { '': 1, '/': 1 }) navigate(route);
+  }, [navigate]);
+  return null;
 }
 
 export function AppRoutes() {
@@ -96,6 +110,7 @@ export function App() {
   return (
     <AuthGate>
       <HashRouter>
+        <StartParamRedirect />
         <AppRoutes />
       </HashRouter>
     </AuthGate>

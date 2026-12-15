@@ -45,6 +45,12 @@ export function buildTestConfig(overrides = {}) {
     PUBLIC_BASE_URL: 'http://localhost:4000',
     UPLOAD_MAX_BYTES: 1024 * 1024,
     RATE_LIMIT_ENABLED: false,
+    BOT_MODE: 'off',
+    TELEGRAM_API_ROOT: 'https://api.telegram.org',
+    MINI_APP_URL: 'https://app.savdox.test',
+    NOTIFICATIONS_ENABLED: false,
+    NOTIFICATION_POLL_INTERVAL_MS: 2000,
+    NOTIFICATION_MAX_AGE_SECONDS: 86_400,
     ...overrides,
   };
 }
