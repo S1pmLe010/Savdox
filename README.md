@@ -102,6 +102,9 @@ MONGODB_URI=mongodb://127.0.0.1:27017/savdox?replicaSet=rs0&directConnection=tru
 | `NOTIFICATIONS_ENABLED` | no | `false` | Send queued notifications (the outbox is written either way) |
 | `NOTIFICATION_POLL_INTERVAL_MS` | no | `2000` | Worker poll interval (new orders also wake it immediately) |
 | `NOTIFICATION_MAX_AGE_SECONDS` | no | `86400` | Older queued notifications are marked `expired` instead of sent |
+| `WEB_DIST_DIR` | no | — | Serve the built Mini App at `/` (set by the Dockerfile); `MINI_APP_URL` then defaults to an https `PUBLIC_BASE_URL` |
+| `BOT_AUTO_SETUP` | no | `false` | Webhook mode: register webhook, commands and menu button on start |
+| `SEED_CATEGORIES_ON_START` | no | `false` | Create missing default categories on start (idempotent) |
 
 Configuration is validated at startup with Zod. Invalid or missing values stop the process with a clear message (secret values are never printed).
 
@@ -204,12 +207,17 @@ node apps/web/e2e/mini-app.e2e.mjs /tmp/savdox-e2e-screenshots
 
 It drives a seller, an admin and a customer through the full flow (store → approval → product with image → cart → checkout → order processing → completion) with real signed `initData`, and fails on any browser error.
 
+## Deployment
+
+Production runs as **one container** (root `Dockerfile`): API + bot (webhook) + notification worker + the built Mini App, on one HTTPS domain. Step-by-step guide for Railway with MongoDB Atlas: [docs/deploy-railway.md](docs/deploy-railway.md).
+
 ## Documentation
 
 - [Architecture](docs/architecture.md)
 - [Database design](docs/database.md)
 - [API reference](docs/api.md)
 - [Roadmap](docs/roadmap.md)
+- [Deploying on Railway](docs/deploy-railway.md)
 
 ## Security notes
 

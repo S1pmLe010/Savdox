@@ -102,7 +102,23 @@ const envSchema = z.object({
   NOTIFICATION_POLL_INTERVAL_MS: z.coerce.number().int().min(200).max(60_000).default(2000),
   /** Notifications older than this are not sent any more (marked "expired"). */
   NOTIFICATION_MAX_AGE_SECONDS: z.coerce.number().int().min(60).default(86_400),
+
+  /** Serve the built Mini App (apps/web/dist) from this directory at "/" (single-service deploys). */
+  WEB_DIST_DIR: z.string().optional(),
+  /**
+   * BOT_MODE=webhook only: on startup register the webhook
+   * (PUBLIC_BASE_URL + /api/v1/telegram/webhook), bot commands and the menu button.
+   */
+  BOT_AUTO_SETUP: booleanFromString('false'),
+  /** Create missing default categories on startup (idempotent; never changes existing ones). */
+  SEED_CATEGORIES_ON_START: booleanFromString('false'),
 }).superRefine((env, ctx) => {
+  if (env.BOT_AUTO_SETUP && env.BOT_MODE !== 'webhook') {
+    ctx.addIssue({ code: 'custom', path: ['BOT_AUTO_SETUP'], message: 'BOT_AUTO_SETUP requires BOT_MODE=webhook' });
+  }
+  if (env.BOT_AUTO_SETUP && !env.PUBLIC_BASE_URL.startsWith('https://')) {
+    ctx.addIssue({ code: 'custom', path: ['PUBLIC_BASE_URL'], message: 'PUBLIC_BASE_URL must be https:// when BOT_AUTO_SETUP=true' });
+  }
   if (env.BOT_MODE === 'webhook' && !env.TELEGRAM_WEBHOOK_SECRET) {
     ctx.addIssue({ code: 'custom', path: ['TELEGRAM_WEBHOOK_SECRET'], message: 'TELEGRAM_WEBHOOK_SECRET is required when BOT_MODE=webhook' });
   }
@@ -127,7 +143,12 @@ export function parseEnv(source) {
       .join('\n');
     throw new Error(`Invalid environment configuration:\n${problems}`);
   }
-  return Object.freeze(result.data);
+  const env = result.data;
+  // Single-service deploy: the Mini App is served by this API, on the same https origin.
+  if (!env.MINI_APP_URL && env.WEB_DIST_DIR && env.PUBLIC_BASE_URL.startsWith('https://')) {
+    env.MINI_APP_URL = env.PUBLIC_BASE_URL.replace(/\/+$/, '');
+  }
+  return Object.freeze(env);
 }
 
 let cachedEnv;

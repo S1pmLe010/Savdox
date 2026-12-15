@@ -51,7 +51,29 @@ export function createApp(config, { storage = createStorage(config), bot } = {})
   app.disable('x-powered-by');
   app.set('trust proxy', config.TRUST_PROXY);
 
-  app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+      // The Mini App may be served from this origin (WEB_DIST_DIR). Telegram Web
+      // (web.telegram.org) shows Mini Apps in an iframe, so framing is allowed for
+      // Telegram origins only, via CSP frame-ancestors (X-Frame-Options cannot express that).
+      frameguard: false,
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'", 'https://telegram.org'],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+          connectSrc: ["'self'"],
+          fontSrc: ["'self'", 'data:'],
+          objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: ["'self'"],
+          frameAncestors: ["'self'", 'https://web.telegram.org', 'https://*.telegram.org'],
+        },
+      },
+    }),
+  );
   app.use(
     cors({
       origin: config.CORS_ORIGINS.length > 0 ? config.CORS_ORIGINS : false,
@@ -119,6 +141,18 @@ export function createApp(config, { storage = createStorage(config), bot } = {})
   }
 
   app.use(API_PREFIX, api);
+
+  if (config.WEB_DIST_DIR) {
+    // Built Mini App. Hashed assets are immutable; index.html must always be revalidated.
+    app.use(
+      express.static(path.resolve(config.WEB_DIST_DIR), {
+        index: 'index.html',
+        setHeaders(res, filePath) {
+          res.setHeader('Cache-Control', filePath.endsWith('.html') ? 'no-cache' : 'public, max-age=31536000, immutable');
+        },
+      }),
+    );
+  }
 
   app.use(notFoundHandler);
   app.use(errorHandler);
